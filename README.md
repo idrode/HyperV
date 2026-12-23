@@ -1,6 +1,26 @@
-# hyperV nativa
+<p align="center"><img src="hyperv.png" width="128" alt="Icono de hyperV"></p>
 
-hyperV rehecha en Rust + QML (cxx-qt 0.8), que sustituye a la versión anterior en Electron. Los `tests/*.mjs` comparan contra aquella y necesitan su código (`~/velas-app`), que no está en este repositorio.
+# hyperV
+
+Terminal de gráficos cripto **nativa, pensada para teléfonos con Linux en ARM**: Rust + QML (cxx-qt 0.8), sin navegador ni Electron, para manejarla con el dedo. Se desarrolla y se usa en un RedMagic 9S Pro con [Arch Linux ARM](https://github.com/idrode/9SproARCH).
+
+- Gráficos de Binance (spot y perpetuos) y Hyperliquid en vivo.
+- Volumen, RSI, Bollinger, ADX, RSI Modificado, Liquidaciones, footprint, herramientas de dibujo e indicadores propios en Rhai.
+- Vistas de Hyperliquid: ranking, mapas, flujo, ballenas y wallet.
+- Fondos y órdenes en Hyperliquid por WalletConnect (**todavía sin probar con una cuenta real**).
+- Avisos de precio.
+
+## Datos de Hyperliquid y servidor propio
+
+Los datos salen de las API públicas de Binance y Hyperliquid. Hyperliquid no guarda parte del pasado, así que algunas funciones usan un servidor propio que recopila datos de su API con [hl-oi-collector](https://github.com/idrode/hl-oi-collector):
+
+- Indicadores de open interest y delta agresivo en el gráfico.
+- Historial del footprint en Hyperliquid.
+- Historial de ΔOI, flujo, densidad de liquidaciones y CVD en las vistas.
+
+La dirección del servidor se pone en la vista Ranking. Sin él, la app funciona igual, pero esos datos faltan o solo se acumulan en vivo mientras está abierta.
+
+## Código
 
 - `src/net.rs`: Binance spot y perpetuos, Hyperliquid: historial por HTTP y en vivo por WebSocket (un hilo cada uno).
   Futuros de Binance: `wss://fstream.binance.com/market/stream`; la ruta antigua `/stream` conecta y no manda nada.
@@ -58,3 +78,7 @@ con `XDG_CONFIG_HOME` y `XDG_DATA_HOME` propios para no tocar los ajustes ni las
 4. Fondos: wallet y órdenes. **Escrita**; falta probarla con una cuenta de verdad, primero en testnet.
 
 No habrá editor Pine: los indicadores propios se escriben en Rhai.
+
+## Licencia
+
+[MIT](LICENSE).

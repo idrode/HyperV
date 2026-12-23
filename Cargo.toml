@@ -2,6 +2,7 @@
 name = "hyperv-nativa"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "hyperV: crypto charts, native (QML + Rust)"
 
 [dependencies]
