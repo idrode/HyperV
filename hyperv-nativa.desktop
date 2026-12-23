@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=hyperV nativa
+Name=hyperV
 Comment=Gráficos de cripto (Rust + QML)
 Exec=@HOME@/.local/bin/hyperv-nativa
 Icon=hyperv

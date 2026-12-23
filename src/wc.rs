@@ -29,7 +29,7 @@ fn base58(b: &[u8]) -> String {
         while c > 0 { d.push((c % 58) as u8); c /= 58; }
     }
     let zeros = b.iter().take_while(|x| **x == 0).count();
-    "1".repeat(zeros) + &d.iter().rev().map(|i| b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"[*i as usize] as char).collect::<String>()
+    "1".repeat(zeros) + d.iter().rev().map(|i| b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"[*i as usize] as char).collect::<String>().as_str()
 }
 /// `me`: who this app is for the relay. It has to be the same one that paired
 fn token(me: &[u8; 32]) -> String {

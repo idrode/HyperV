@@ -31,6 +31,8 @@ pub mod qobject {
         #[qproperty(i32, known)]
         /// "N SYMBOL": another start of the app (a widget, its icon) asks for it
         #[qproperty(QString, request)]
+        /// grows when the logo of a coin arrives
+        #[qproperty(i32, logos)]
         type Hub = super::HubRust;
 
         /// follow the list and also this symbol
@@ -59,6 +61,9 @@ pub mod qobject {
         fn alert(self: &Hub, what: &QString, arg: &QString) -> QString;
         #[qinvokable]
         fn listen(self: Pin<&mut Hub>);
+        /// the logo of a coin: file address, or "" (none, or on its way: see `logos`)
+        #[qinvokable]
+        fn logo(self: Pin<&mut Hub>, base: &QString) -> QString;
         /// JSON [base, quote, kind]
         #[qinvokable]
         fn describe(self: &Hub, symbol: &QString) -> QString;
@@ -74,6 +79,7 @@ pub struct HubRust {
     list: QString,
     known: i32,
     request: QString,
+    logos: i32,
     state: Value,
     items: Vec<String>,
     extra: String,
@@ -141,7 +147,7 @@ impl Default for HubRust {
         let items: Vec<String> = state["list"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
             .unwrap_or_else(|| DEFAULT.iter().map(|s| s.to_string()).collect());
         HubRust {
-            prices: QString::from("{}"), list: QString::from(&json!(items).to_string()), known: 0, request: QString::default(), state, items, extra: String::new(),
+            prices: QString::from("{}"), list: QString::from(&json!(items).to_string()), known: 0, request: QString::default(), logos: 0, state, items, extra: String::new(),
             symbols: vec![], asked: false, stop: Arc::new(AtomicBool::new(true)), data: Default::default(),
         }
     }
@@ -284,6 +290,11 @@ impl qobject::Hub {
                 if qt.queue(move |h| h.set_request(QString::from(&format!("{n} {s}")))).is_err() { return; }
             }
         });
+    }
+    fn logo(self: Pin<&mut Self>, base: &QString) -> QString {
+        let qt = self.qt_thread();
+        let p = crate::icons::get(&base.to_string(), move || qt.queue(|mut h| { let n = h.rust().logos + 1; h.as_mut().set_logos(n) }).is_ok());
+        QString::from(&if p.is_empty() { p } else { format!("file://{p}") })
     }
     fn describe(&self, symbol: &QString) -> QString {
         let s = symbol.to_string();

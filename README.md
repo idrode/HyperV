@@ -1,13 +1,17 @@
 # hyperV nativa
 
-hyperV rehecha en Rust + QML (cxx-qt 0.8), al lado de la de Electron (`~/velas-app`), que sigue instalada.
+hyperV rehecha en Rust + QML (cxx-qt 0.8), que sustituye a la versión anterior en Electron. Los `tests/*.mjs` comparan contra aquella y necesitan su código (`~/velas-app`), que no está en este repositorio.
 
 - `src/net.rs`: Binance spot y perpetuos, Hyperliquid: historial por HTTP y en vivo por WebSocket (un hilo cada uno).
   Futuros de Binance: `wss://fstream.binance.com/market/stream`; la ruta antigua `/stream` conecta y no manda nada.
 - `src/calc.rs`: RSI Modificado, Liquidaciones (ΔOI) y su mapa de calor. Puro.
 - `src/chart.rs`: `Chart`: velas, vista, gestos ya traducidos, y los triángulos que dibuja la GPU. Los textos van a QML en `scene` (JSON).
 - `src/hub.rs`: `Hub`: lista con precios, buscador, ajustes en `~/.config/hyperv-nativa/state.json`.
-- `cpp/meshitem.h`: el único C++: pasa a la GPU lo que calculó Rust (triángulos, la imagen del mapa y las cifras del footprint).
+- `cpp/meshitem.h`: pasa a la GPU lo que calculó Rust (triángulos, la imagen del mapa y las cifras del footprint).
+- `src/ind.rs`: indicadores integrados (RSI 14 de Wilder, Bollinger, ADX con +DI/−DI) como `Ind`: líneas sobre el precio o en un panel. Los scripts dan lo mismo.
+- `src/draw.rs`: dibujos del usuario (tendencia, rayo, recta, horizontal, vertical, rectángulo, Fibonacci). Puntos en (tiempo, precio), guardados por símbolo en `~/.config/hyperv-nativa/drawings.json`.
+- `src/script.rs`: indicadores propios en Rhai (`indicator`, `input`, `plot`, `plot_hist`, `hline`, `scale`, `fill_between`; series `close`…, `sma ema rma wma stdev highest lowest rsi atr cross_over`…). Se guardan en los ajustes (`scripts`); editor en `qml/ScriptSheet.qml`.
+- `src/icons.rs`, `cpp/roundicon.h`: logos de las monedas: Binance, si no Hyperliquid, redondeados a PNG en `~/.cache/hyperv-nativa/icons` (fichero vacío = no hay, se reintenta a los 30 días). Sin logo, la inicial.
 - `src/foot.rs`: footprint (operaciones de Binance, o el servidor de OI en Hyperliquid).
 - `src/market.rs`, `hlcalc.rs`, `views.rs`: `Market`: datos, cuentas y JSON de las vistas de Hyperliquid.
 - `src/funds.rs`: `Funds`: cuenta, órdenes y traspasos. **Dinero real.** `sign.rs` firma, `wc.rs` es WalletConnect
@@ -25,7 +29,7 @@ target/release/hyperv-nativa --dump-foot BINANCE:BTCUSDT 5m | node tests/compare
 target/release/hyperv-nativa --dump-sign | node tests/compare-sign.mjs ~/velas-app   # firmas y órdenes, sin red
 target/release/hyperv-nativa --order-test      # testnet con clave nueva: qué dirección lee en cada firma
 stdbuf -oL target/release/hyperv-nativa --wc-test | node tests/wallet.mjs ~/velas-app   # empareja con una wallet de prueba
-scp target/release/hyperv-nativa nx769j-wifi:/tmp/     # y a ~/.local/bin (mismo Qt en los dos)
+scp target/release/hyperv-nativa MOVIL:/tmp/     # y a ~/.local/bin (mismo Qt en los dos)
 ```
 
 Sin dedo: `--symbol=HYPERLIQUID:HYPE --tf=1h --all --list --search=pepe --sheet --cross --bench`
@@ -53,4 +57,4 @@ con `XDG_CONFIG_HOME` y `XDG_DATA_HOME` propios para no tocar los ajustes ni las
    (`src/single.rs`): abrir otra vez con `--symbol=X` cambia la moneda de la que ya está; `--new` lo evita.
 4. Fondos: wallet y órdenes. **Escrita**; falta probarla con una cuenta de verdad, primero en testnet.
 
-No habrá editor Pine: los scripts se pasan a Rust uno a uno.
+No habrá editor Pine: los indicadores propios se escriben en Rhai.

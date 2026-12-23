@@ -100,6 +100,14 @@ pub fn screen_on() -> bool {
 pub fn get(url: &str) -> Res<Value> {
     agent().get(url).call().map_err(|e| e.to_string())?.body_mut().with_config().limit(40 << 20).read_json().map_err(|e| e.to_string())
 }
+/// A picture; None if there is none at that address
+pub fn picture(url: &str) -> Res<Option<Vec<u8>>> {
+    match agent().get(url).call() {
+        Ok(mut r) => crate::icons::read(r.body_mut().with_config().limit(4 << 20).reader()),
+        Err(ureq::Error::StatusCode(400..=499)) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
 /// Something big, read as it comes
 pub fn big(url: &str) -> Res<impl std::io::Read> {
     let a: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(180))).build().into();

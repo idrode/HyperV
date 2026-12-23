@@ -12,7 +12,7 @@ use crate::net::Res;
 pub type Key = [u8; 32];
 
 pub fn keccak(b: &[u8]) -> [u8; 32] { Keccak256::digest(b).into() }
-pub fn hex(b: &[u8]) -> String { b.iter().fold("0x".to_string(), |s, x| s + &format!("{x:02x}")) }
+pub fn hex(b: &[u8]) -> String { b.iter().fold("0x".to_string(), |s, x| s + format!("{x:02x}").as_str()) }
 pub fn unhex(h: &str) -> Res<Vec<u8>> {
     let h = h.strip_prefix("0x").unwrap_or(h);
     if h.len() % 2 != 0 || !h.bytes().all(|c| c.is_ascii_hexdigit()) { return Err("hexadecimal no válido".into()); }

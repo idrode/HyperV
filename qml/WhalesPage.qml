@@ -41,9 +41,10 @@ MarketPage {
             required property int index
             readonly property var r: page.rows[index] || ({ who: "", n: "", acc: "", v: "", in: "", liq: "", lev: "", pnl: ["", 0], roe: ["", 0], sum: ["", 0] })
             width: list.width; height: 62; radius: 16; color: tap.pressed ? Theme.highest : Theme.card
+            Coin { x: 18; width: 28; anchors.verticalCenter: parent.verticalCenter; base: row.r.n }
             Rectangle { x: 8; anchors.verticalCenter: parent.verticalCenter; width: 4; height: 38; radius: 2; color: row.r.long ? Theme.up : Theme.down }
             Column {
-                x: 20; anchors.verticalCenter: parent.verticalCenter; spacing: 2
+                x: 54; anchors.verticalCenter: parent.verticalCenter; spacing: 2
                 Row { spacing: 6
                     T { text: row.r.n; font.pixelSize: 15; font.bold: true }
                     T { text: (row.r.long ? "Largo " : "Corto ") + row.r.lev; font.pixelSize: 12; color: row.r.long ? Theme.up : Theme.down; height: parent.height } }

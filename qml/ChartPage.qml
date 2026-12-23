@@ -84,7 +84,7 @@ Item {
         readonly property real plot: width - chart.axisWidth
         // a fixed set of texts: moving the chart makes none new
         Repeater {
-            model: 28
+            model: 48
             delegate: T {
                 required property int index
                 readonly property var d: page.sc.prices ? page.sc.prices[index] : undefined
@@ -153,17 +153,44 @@ Item {
                 }
                 T { text: page.sc.bar ? page.sc.bar.chg : ""; font.pixelSize: 10; color: page.sc.bar && page.sc.bar.up ? Theme.up : Theme.down }
             }
+            Repeater {
+                model: page.sc.errs ? page.sc.errs.length : 0
+                T { required property int index; text: "Script: " + page.sc.errs[index]; font.pixelSize: 10; color: Theme.down }
+            }
+            Repeater {
+                model: page.sc.over ? page.sc.over.length : 0
+                T { required property int index; text: page.sc.over[index][0]; font.pixelSize: 10; color: page.sc.over[index][1] }
+            }
             T { visible: page.win.shown.volume === true; text: "Vol " + (page.sc.bar ? page.sc.bar.v : ""); font.pixelSize: 10; color: Theme.fgDim }
             T { visible: typeof page.sc.liq === "string"; text: "Liquidaciones " + (page.sc.liq || ""); font.pixelSize: 10; color: "#ff5ad8" }
             T { visible: typeof page.sc.foot === "string"; text: "Footprint: " + (page.sc.foot || ""); font.pixelSize: 10; color: Theme.accent }
         }
         Repeater {                                   // the names of the panes below
-            model: 3
+            model: 6
             T {
                 required property int index
                 readonly property var d: page.sc.panes ? page.sc.panes[index] : undefined
                 visible: d !== undefined
                 x: 10; y: d ? d[0] : 0; text: d ? d[1] : ""; font.pixelSize: 10; color: d ? d[2] : Theme.fg
+            }
+        }
+        Repeater {                                   // texts of the drawings (Fibonacci levels)
+            model: 16
+            T {
+                required property int index
+                readonly property var d: page.sc.dtexts ? page.sc.dtexts[index] : undefined
+                visible: d !== undefined
+                x: d ? d[0] : 0; y: d ? d[1] : 0; text: d ? d[2] : ""; font.pixelSize: 10; color: d ? d[3] : Theme.fg
+            }
+        }
+        Repeater {                                   // price of the horizontal lines, on the axis
+            model: 10
+            Rectangle {
+                required property int index
+                readonly property var d: page.sc.dlabels ? page.sc.dlabels[index] : undefined
+                visible: d !== undefined
+                x: area.plot; y: d ? d[0] - height / 2 : 0; width: chart.axisWidth; height: 20; radius: 6; color: d ? d[2] : "transparent"
+                T { anchors.centerIn: parent; text: parent.d ? parent.d[1] : ""; font.pixelSize: 11; font.bold: true; color: "#000000" }
             }
         }
         T {
@@ -187,6 +214,7 @@ Item {
                 throwing.stop()
                 if (a.pressed && b.pressed) {
                     hold.stop()
+                    if (mode === "draw") chart.release()
                     mode = "pinch"
                     tall = Math.abs(a.y - b.y) > 2 * Math.abs(a.x - b.x)
                     spread = Math.max(30, tall ? Math.abs(a.y - b.y) : Math.abs(a.x - b.x))
@@ -194,7 +222,7 @@ Item {
                 } else {
                     const p = a.pressed ? a : b
                     begin(p)
-                    mode = p.x > area.plot ? "axis" : chart.crosshair ? "cross" : "wait"
+                    mode = chart.press(p.x, p.y) ? "draw" : p.x > area.plot ? "axis" : chart.crosshair ? "cross" : "wait"
                     if (mode === "wait") hold.restart()
                 }
             }
@@ -209,6 +237,7 @@ Item {
                     return
                 }
                 const p = a.pressed ? a : b
+                if (mode === "draw") { chart.drag(p.x, p.y); px = p.x; py = p.y; return }
                 if (mode === "wait" && Math.hypot(p.x - sx, p.y - sy) > 8) { hold.stop(); mode = "pan"; px = p.x; py = p.y; lastT = Date.now() }
                 if (mode === "pan") {
                     const now = Date.now(), dt = now - lastT
@@ -221,6 +250,7 @@ Item {
             }
             onReleased: {
                 hold.stop()
+                if (mode === "draw" && !(a.pressed || b.pressed)) { chart.release(); mode = ""; return }
                 if (a.pressed || b.pressed) {      // one of two is still down: go on moving with it
                     begin(a.pressed ? a : b); mode = "pan"; return
                 }
@@ -228,10 +258,11 @@ Item {
                 if (mode === "pan" && Math.abs(vx) > 0.15 && now - lastT < 60) { throwing.v = vx; throwing.restart() }
                 else if (mode === "axis" && still) { if (now - tapT < 350) chart.autoPrice(); tapT = now }
                 else if (mode === "cross" && still && !hold.fired) chart.clearCross()
+                else if (mode === "wait" && still && !hold.fired) chart.choose(sx, sy)
                 hold.fired = false
                 mode = ""
             }
-            onCanceled: { hold.stop(); hold.fired = false; mode = "" }
+            onCanceled: { hold.stop(); hold.fired = false; if (mode === "draw") chart.release(); mode = "" }
             Timer {
                 id: hold
                 property bool fired: false
@@ -257,6 +288,76 @@ Item {
         }
         WheelHandler { onWheel: e => chart.zoom(Math.exp(e.angleDelta.y / 800), e.x) }
 
+        // ── Drawing tools ───────────────────────────────────────────────
+        Rectangle {
+            id: pencil
+            property bool open: false
+            x: 8; y: (page.sc.ph || 0) - 60; width: 44; height: 44; radius: 22
+            color: chart.tool !== "" || open ? Theme.up : tapPencil.pressed ? Theme.highest : Theme.high
+            Sym { anchors.centerIn: parent; text: "edit"; color: chart.tool !== "" || pencil.open ? "#000000" : Theme.fg }
+            MouseArea { id: tapPencil; anchors.fill: parent; onClicked: { if (chart.tool !== "") chart.pickTool(""); pencil.open = !pencil.open } }
+        }
+        Rectangle {                                  // the tools
+            visible: pencil.open && !chart.selected
+            x: 8; y: pencil.y - 52; width: Math.min(area.width - 16, rowTools.width + 16); height: 44; radius: 22; color: Theme.card
+            Flickable {
+                anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+                contentWidth: rowTools.width; clip: true; flickableDirection: Flickable.HorizontalFlick; boundsBehavior: Flickable.StopAtBounds
+                Row {
+                    id: rowTools
+                    height: parent.height; spacing: 4
+                    Repeater {
+                        model: [["trend", "Tendencia"], ["ray", "Rayo"], ["line", "Recta"], ["hline", "Horizontal"], ["vline", "Vertical"], ["rect", "Rectángulo"], ["fib", "Fibonacci"]]
+                        delegate: Rectangle {
+                            id: tl
+                            required property var modelData
+                            readonly property bool on: chart.tool === modelData[0]
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: lbl.width + 24; height: 34; radius: 17
+                            color: on ? Theme.up : tapTool.pressed ? Theme.highest : Theme.high
+                            T { id: lbl; anchors.centerIn: parent; text: tl.modelData[1]; font.pixelSize: 13; color: tl.on ? "#000000" : Theme.fg }
+                            MouseArea { id: tapTool; anchors.fill: parent; onClicked: chart.pickTool(tl.modelData[0]) }
+                        }
+                    }
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 34; height: 34; radius: 17; color: tapClear.pressed ? Theme.highest : Theme.high
+                        Sym { anchors.centerIn: parent; text: "delete_sweep"; font.pixelSize: 20 }
+                        MouseArea { id: tapClear; anchors.fill: parent; onClicked: chart.clearDrawings() }
+                    }
+                }
+            }
+        }
+        Rectangle {                                  // the one chosen: colour, delete
+            visible: chart.selected && chart.tool === ""
+            x: 8; y: pencil.y - 52; width: rowEdit.width + 24; height: 44; radius: 22; color: Theme.card
+            Row {
+                id: rowEdit
+                anchors.centerIn: parent; spacing: 8
+                Repeater {
+                    model: ["#2196f3", "#00ffb7", "#ff6b6b", "#ffd166", "#ff5ad8", "#9575cd", "#e4e8e6"]
+                    delegate: Rectangle {
+                        required property string modelData
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 28; height: 28; radius: 14; color: modelData
+                        MouseArea { anchors { fill: parent; margins: -4 } onClicked: chart.paintSelected(parent.modelData) }
+                    }
+                }
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 34; height: 34; radius: 17; color: tapDel.pressed ? Theme.highest : Theme.high
+                    Sym { anchors.centerIn: parent; text: "delete"; font.pixelSize: 20; color: Theme.down }
+                    MouseArea { id: tapDel; anchors.fill: parent; onClicked: chart.removeSelected() }
+                }
+            }
+        }
+        T {
+            visible: chart.tool !== ""
+            anchors.horizontalCenter: parent.horizontalCenter; y: 40
+            text: chart.pending ? "Toca donde acaba" : "Arrastra o toca dos puntos"
+            font.pixelSize: 12; color: Theme.fg
+            Rectangle { z: -1; anchors { fill: parent; margins: -6 } radius: 12; color: "#b0000000" }
+        }
         Rectangle {
             visible: page.sc.away === true || chart.manual
             anchors { right: parent.right; rightMargin: chart.axisWidth + 12 }
@@ -267,6 +368,10 @@ Item {
         }
     }
 
-    IndicatorSheet { id: sheet; anchors.fill: parent; win: page.win }
+    IndicatorSheet { id: sheet; anchors.fill: parent; win: page.win; onEditScripts: { sheet.open = false; scripts.open = true } }
+    ScriptSheet { id: scripts; anchors.fill: parent; win: page.win; chart: chart }
     property alias sheetOpen: sheet.open
+    property alias scriptsOpen: scripts.open
+    function scriptsBack() { scripts.back() }
+    function showScripts(i) { scripts.open = true; if (i >= 0) scripts.edit(i) }
 }

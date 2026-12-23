@@ -62,9 +62,10 @@ MarketPage {
             required property int index
             readonly property var r: page.rows[index] || ({ n: "", lev: "", px: "", oi: "", vol: "", chg: ["", 0], apr: ["", 0], prem: ["", 0], d1: ["", 0], d5: ["", 0], reg: ["", 0] })
             width: list.width; height: 60; radius: 16; color: tap.pressed ? Theme.highest : Theme.card
+            Coin { x: 10; width: 30; anchors.verticalCenter: parent.verticalCenter; base: row.r.n }
             Column {
-                x: 12; anchors.verticalCenter: parent.verticalCenter; spacing: 1
-                width: row.width - 24 - 3 * list.unit
+                x: 48; anchors.verticalCenter: parent.verticalCenter; spacing: 1
+                width: row.width - 60 - 3 * list.unit
                 Row {
                     spacing: 5
                     T { text: row.r.n; font.pixelSize: 16; font.bold: true }

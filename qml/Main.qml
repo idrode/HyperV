@@ -13,7 +13,13 @@ Window {
     property string symbol: Hub.setting("symbol") || "BINANCE:BTCUSDT"
     property string tf: Hub.setting("tf") || "1h"
     property var shown: ({ volume: Hub.setting("volume") !== "0", rsi: Hub.setting("rsi") !== "0", liq: Hub.setting("liq") === "1",
-        oi: Hub.setting("oi") === "1", delta: Hub.setting("delta") === "1", foot: Hub.setting("foot") === "1" })
+        oi: Hub.setting("oi") === "1", delta: Hub.setting("delta") === "1", foot: Hub.setting("foot") === "1",
+        rsi14: Hub.setting("rsi14") === "1", bb: Hub.setting("bb") === "1", adx: Hub.setting("adx") === "1" })
+    // the indicators with parameters: key of `shown` → what Chart.indicators reads
+    // the user's indicators (Rhai): [{id, name, code, params, on}]
+    property var scripts: JSON.parse(Hub.setting("scripts") || "[]")
+    function saveScripts(list) { scripts = list; Hub.setSetting("scripts", JSON.stringify(list)); applyShown() }
+    readonly property var specs: ({ rsi14: "rsi:14", bb: "bb:20:2", adx: "adx:14" })
     property string footMode: Hub.setting("footMode") || "bidask"
     readonly property var prices: JSON.parse(Hub.prices)
     readonly property var saved: JSON.parse(Hub.list)
@@ -60,7 +66,8 @@ Window {
         const s = Object.assign({}, shown); s[k] = !s[k]; shown = s
         Hub.setSetting(k, s[k] ? "1" : "0"); applyShown()
     }
-    function applyShown() { chartPage.chart.show(shown.volume, shown.rsi, shown.liq, shown.oi, shown.delta); chartPage.chart.footprint(shown.foot ? footMode : "") }
+    function applyShown() { chartPage.chart.show(shown.volume, shown.rsi, shown.liq, shown.oi, shown.delta); const mine = scripts.filter(s => s.on); chartPage.chart.setScripts(JSON.stringify(mine.map(s => ({ id: s.id, code: s.code, params: s.params || {} }))));
+        chartPage.chart.indicators(Object.keys(specs).filter(k => shown[k]).map(k => specs[k]).concat(mine.map(s => "s:" + s.id)).join(",")); chartPage.chart.footprint(shown.foot ? footMode : "") }
     function setFootMode(m) { footMode = m; Hub.setSetting("footMode", m); applyShown() }
 
     Component.onCompleted: {
@@ -75,6 +82,7 @@ Window {
             else if (a.startsWith("--account=")) account = a.slice(10)
             else if (a.startsWith("--search=")) { view = "list"; searchLater.text = a.slice(9); searchLater.start() }
             else if (a === "--sheet") chartPage.sheetOpen = true
+            else if (a.startsWith("--scripts=")) scriptsLater.idx = +a.slice(10)
             else if (a.startsWith("--size=")) { win.width = +a.slice(7).split("x")[0]; win.height = +a.split("x")[1] }
             else if (a.startsWith("--every=")) shots.interval = +a.slice(8)
             else if (a.startsWith("--steps=")) shots.steps = a.slice(8).split(",")
@@ -144,6 +152,7 @@ Window {
         sequences: ["Back", "Esc"]
         onActivated: {
             if (nav.more) nav.more = false
+            else if (chartPage.scriptsOpen) chartPage.scriptsBack()
             else if (chartPage.sheetOpen) chartPage.sheetOpen = false
             else if (win.view === "wallet" && win.before.length) win.followBack()
             else if (win.onList && listPage.searching) listPage.clear()
@@ -179,6 +188,7 @@ Window {
         onTriggered: win.contentItem.grabToImage(r => { r.saveToFile(dir + "/" + steps[i] + ".png"); next() })
         onRunningChanged: if (running) next()
     }
+    Timer { id: scriptsLater; property int idx: -2; running: idx > -2; interval: 4000; onTriggered: chartPage.showScripts(idx) }
     Timer { id: searchLater; property string text; interval: 500; onTriggered: listPage.type(text) }
     Timer { id: crossLater; interval: 6000; onTriggered: chartPage.chart.cross(win.width * 0.55, win.height * 0.35) }
     // --bench: after 8 s moves and zooms alone for 6 s and prints the frame times

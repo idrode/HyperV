@@ -11,8 +11,10 @@ use cxx_qt_lib::QString;
 use serde_json::json;
 
 use crate::calc::{self, Bar, Heat};
+use crate::draw::{self, Drawing};
 use crate::foot::{self, Foot};
-use crate::{fmt, net};
+use crate::ind::{self, Ind};
+use crate::{fmt, net, script};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -35,6 +37,10 @@ pub mod qobject {
         #[qproperty(bool, crosshair)]
         /// prices set by hand (false: they follow the bars on screen)
         #[qproperty(bool, manual)]
+        /// the drawing tool chosen ("" none), a drawing selected, a tool waiting for its second point
+        #[qproperty(QString, tool)]
+        #[qproperty(bool, selected)]
+        #[qproperty(bool, pending)]
         type Chart = super::ChartRust;
 
         #[qinvokable]
@@ -49,6 +55,41 @@ pub mod qobject {
         /// "" (candles), "bidask", "delta" or "volume"
         #[qinvokable]
         fn footprint(self: Pin<&mut Chart>, mode: &QString);
+        #[qinvokable]
+        #[cxx_name = "pickTool"]
+        fn pick_tool(self: Pin<&mut Chart>, kind: &QString);
+        /// a finger down at x, y: true if it is for drawing (a new one, or moving the selected)
+        #[qinvokable]
+        fn press(self: Pin<&mut Chart>, x: f64, y: f64) -> bool;
+        #[qinvokable]
+        fn drag(self: Pin<&mut Chart>, x: f64, y: f64);
+        #[qinvokable]
+        fn release(self: Pin<&mut Chart>);
+        /// a tap: select the drawing there (or none)
+        #[qinvokable]
+        fn choose(self: Pin<&mut Chart>, x: f64, y: f64);
+        #[qinvokable]
+        #[cxx_name = "removeSelected"]
+        fn remove_selected(self: Pin<&mut Chart>);
+        #[qinvokable]
+        #[cxx_name = "clearDrawings"]
+        fn clear_drawings(self: Pin<&mut Chart>);
+        #[qinvokable]
+        #[cxx_name = "paintSelected"]
+        fn paint_selected(self: Pin<&mut Chart>, colour: &QString);
+        /// the scripts the user wrote, JSON [{id, code, params}]; they are on the chart as "s:id"
+        #[qinvokable]
+        #[cxx_name = "setScripts"]
+        fn set_scripts(self: Pin<&mut Chart>, json: &QString);
+        /// runs a script on the bars now: JSON {error, log, inputs, name, overlay}
+        #[qinvokable]
+        fn trial(self: &Chart, code: &QString, params: &QString) -> QString;
+        /// [[name, code]] of the examples
+        #[qinvokable]
+        fn examples(self: &Chart) -> QString;
+        /// the indicators on the chart, by spec: "rsi:14,bb:20:2,adx:14"
+        #[qinvokable]
+        fn indicators(self: Pin<&mut Chart>, specs: &QString);
         #[qinvokable]
         fn pan(self: Pin<&mut Chart>, dx: f64, dy: f64) -> bool;
         #[qinvokable]
@@ -120,6 +161,16 @@ pub struct ChartRust {
     axis_width: f64,
     crosshair: bool,
     manual: bool,
+    tool: QString,
+    selected: bool,
+    pending: bool,
+
+    drawings: Vec<Drawing>,
+    sel: Option<usize>,
+    grab: Option<Grab>,
+    last_px: (f64, f64),
+    /// width and height of the price pane as last drawn
+    geom: (f64, f64),
 
     symbol: String,
     tf: String,
@@ -129,6 +180,12 @@ pub struct ChartRust {
     stop: net::Stop,
     bars: Vec<Bar>,
     rsi: Vec<f64>,
+    specs: Vec<String>,
+    inds: Vec<Ind>,
+    /// id → (code, values of its inputs)
+    scripts: HashMap<String, (String, HashMap<String, f64>)>,
+    /// what went wrong in the scripts on the chart
+    errs: Vec<String>,
     paging: bool,
     whole: bool,
 
@@ -162,6 +219,12 @@ pub struct ChartRust {
     foot_stop: net::Stop,
 }
 
+/// What a finger holds: a point being placed (`second`: it is the second tap of a tool),
+/// a point of the selected one, or all of it. `start`: where the finger went down; `orig`: the points then, on the screen.
+struct Grab { kind: GrabKind, start: (f64, f64), orig: Vec<(f64, f64)> }
+#[derive(Clone, Copy, PartialEq)]
+enum GrabKind { Create(usize, bool), Point(usize), Body }
+
 #[derive(Default)]
 struct Srv {
     on: bool,
@@ -178,7 +241,8 @@ impl Default for ChartRust {
     fn default() -> Self {
         ChartRust {
             loading: false, error: QString::default(), scene: QString::from("{}"), axis_width: 70.0, crosshair: false, manual: false,
-            symbol: String::new(), tf: String::new(), iv: 60_000, gen: 0, stop: Default::default(), bars: vec![], rsi: vec![], paging: false, whole: false,
+            tool: QString::default(), selected: false, pending: false, drawings: vec![], sel: None, grab: None, last_px: (0.0, 0.0), geom: (1.0, 1.0),
+            symbol: String::new(), tf: String::new(), iv: 60_000, gen: 0, stop: Default::default(), bars: vec![], rsi: vec![], specs: vec![], inds: vec![], scripts: HashMap::new(), errs: vec![], paging: false, whole: false,
             right: 0.0, bw: 8.0, lo: 0.0, hi: 1.0, cross: None, marks: vec![],
             vol_on: true, rsi_on: false, liq_on: false, liq_stop: Default::default(), liq_note: String::new(), oi: HashMap::new(),
             heat: None, heat_busy: false, heat_dirty: false, heat_at: 0, mesh: vec![], text: vec![],
@@ -218,6 +282,7 @@ impl ChartRust {
             self.right += older as f64 + if live { added as f64 } else { 0.0 };
         }
         self.rsi = calc::rsi_mod(&self.bars, 20, 2.0);
+        self.calc_inds();
         if self.bars.len() != n { self.fold(); }
     }
     /// The server's rows, by bar: the last open interest, the sum of the deltas
@@ -233,6 +298,55 @@ impl ChartRust {
                 if k == 0 { *e = *v } else { *e += *v }
             }
         }
+    }
+    /// bar number (centre of the bar at each whole number) of a time, also beyond the first and last bars
+    fn t2i(&self, t: i64) -> f64 {
+        let n = self.bars.len();
+        if n == 0 { return 0.0; }
+        let (f, l) = (self.bars[0].time, self.bars[n - 1].time);
+        if t <= f { return (t - f) as f64 / self.iv as f64; }
+        if t >= l { return (n - 1) as f64 + (t - l) as f64 / self.iv as f64; }
+        let k = self.bars.partition_point(|b| b.time <= t) - 1;
+        k as f64 + (t - self.bars[k].time) as f64 / (self.bars[k + 1].time - self.bars[k].time).max(1) as f64
+    }
+    fn i2t(&self, i: f64) -> i64 {
+        let n = self.bars.len();
+        if n == 0 { return 0; }
+        let (f, l) = (self.bars[0].time, self.bars[n - 1].time);
+        if i <= 0.0 { return f + (i * self.iv as f64).round() as i64; }
+        if i >= (n - 1) as f64 { return l + ((i - (n - 1) as f64) * self.iv as f64).round() as i64; }
+        let k = i.floor() as usize;
+        self.bars[k].time + ((self.bars[k + 1].time - self.bars[k].time) as f64 * (i - k as f64)).round() as i64
+    }
+    fn to_screen(&self, p: (i64, f64)) -> (f64, f64) {
+        let (plot, ph) = self.geom;
+        (plot - (self.right - self.t2i(p.0) - 0.5) * self.bw, (self.hi - p.1) / (self.hi - self.lo) * ph)
+    }
+    /// A place on the screen as (time, price): on the centre of a bar, and the price at its open, high, low or close if one is close
+    fn from_screen(&self, (x, y): (f64, f64), magnet: bool) -> (i64, f64) {
+        let (plot, ph) = self.geom;
+        let i = (self.right - (plot - x) / self.bw - 0.5).round();
+        let mut price = self.hi - y / ph * (self.hi - self.lo);
+        if let Some(b) = self.bars.get(i.max(0.0) as usize).filter(|_| magnet && i >= 0.0) {
+            let near = [b.open, b.high, b.low, b.close].into_iter().map(|v| (((self.hi - v) / (self.hi - self.lo) * ph - y).abs(), v)).min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((d, v)) = near { if d < 14.0 { price = v; } }
+        }
+        (self.i2t(i), price)
+    }
+    fn screen_pts(&self, d: &Drawing) -> Vec<(f64, f64)> { d.pts.iter().map(|p| self.to_screen(*p)).collect() }
+    fn calc_inds(&mut self) {
+        let mut errs = vec![];
+        self.inds = self.specs.iter().filter_map(|s| match s.strip_prefix("s:") {
+            Some(id) => {
+                let (code, params) = self.scripts.get(id)?;
+                match script::run(code, &self.bars, params) {
+                    Ok(r) => Some(r.ind),
+                    Err(e) => { errs.push(e); None }
+                }
+            }
+            None => ind::build(s, &self.bars),
+        }).collect();
+        self.errs = errs;
     }
     /// bars of free room after the last one
     fn ahead(&self) -> f64 { (32.0 / self.bw).clamp(0.3, 4.0) }
@@ -251,8 +365,9 @@ impl qobject::Chart {
     fn panes(&self) -> (f64, Vec<(u8, f64, f64)>) {
         let h = (self.height() - TIME_H).max(20.0);
         let r = self.rust();
-        let on: Vec<u8> = [(0, r.rsi_on), (1, r.srv[0].on), (2, r.srv[1].on)].into_iter().filter(|p| p.1).map(|p| p.0).collect();
-        let each = (h * [0.0, 0.24, 0.19, 0.16][on.len()]).round();
+        let mut on: Vec<u8> = [(0, r.rsi_on), (1, r.srv[0].on), (2, r.srv[1].on)].into_iter().filter(|p| p.1).map(|p| p.0).collect();
+        on.extend(r.inds.iter().enumerate().filter(|(_, i)| !i.overlay).map(|(k, _)| 10 + k as u8));
+        let each = (h * if on.len() > 3 { 0.6 / on.len() as f64 } else { [0.0, 0.24, 0.19, 0.16][on.len()] }).round();
         let ph = h - each * on.len() as f64;
         (ph, on.iter().enumerate().map(|(i, k)| (*k, ph + each * i as f64 + 8.0, ph + each * (i + 1) as f64)).collect())
     }
@@ -265,6 +380,7 @@ impl qobject::Chart {
                 return;
             }
             r.iv = net::tf_ms(&tf);
+            if r.symbol != symbol { r.drawings = draw::load(&symbol); r.sel = None; r.grab = None; }
             r.symbol = symbol;
             r.tf = tf;
             r.bars.clear();
@@ -279,6 +395,10 @@ impl qobject::Chart {
         }
         self.as_mut().set_manual(false);
         self.as_mut().set_crosshair(false);
+        self.as_mut().set_tool(QString::default());
+        self.as_mut().set_pending(false);
+        let sel = self.rust().sel.is_some();
+        self.as_mut().set_selected(sel);
         self.as_mut().set_heat(0, 0, &[]);
         self.as_mut().set_error(QString::default());
         self.as_mut().set_loading(true);
@@ -374,6 +494,170 @@ impl qobject::Chart {
             if now - shown.swap(now, Ordering::Relaxed).min(now) < 120 { return; }
             let _ = qt.queue(move |c| if c.rust().gen == gen { c.polish() });
         }));
+    }
+    fn pick_tool(mut self: Pin<&mut Self>, kind: &QString) {
+        let kind = kind.to_string();
+        let kind = if draw::need(&kind) > 0 && kind != self.rust().tool.to_string() { kind } else { String::new() };
+        // a tool left half done leaves nothing
+        if self.rust().pending {
+            if let Some(i) = self.rust().sel { self.as_mut().rust_mut().drawings.remove(i); }
+            self.as_mut().rust_mut().sel = None;
+            self.as_mut().set_pending(false);
+        }
+        self.as_mut().rust_mut().grab = None;
+        if !kind.is_empty() { self.as_mut().rust_mut().sel = None; }
+        let sel = self.rust().sel.is_some();
+        self.as_mut().set_selected(sel);
+        self.as_mut().set_tool(QString::from(&kind));
+        self.polish();
+    }
+    fn press(mut self: Pin<&mut Self>, x: f64, y: f64) -> bool {
+        let (plot, ph) = self.rust().geom;
+        if self.rust().bars.is_empty() || x > plot || y > ph { return false; }
+        let tool = self.rust().tool.to_string();
+        let second = self.rust().pending;
+        let took = {
+            let mut r = self.as_mut().rust_mut();
+            r.last_px = (x, y);
+            if !tool.is_empty() {
+                // the point goes above the finger, to see it
+                let pt = r.from_screen((x, y - 40.0), true);
+                if second {
+                    if let Some(i) = r.sel { r.drawings[i].pts[1] = pt; }
+                    r.grab = Some(Grab { kind: GrabKind::Create(1, true), start: (x, y), orig: vec![] });
+                } else {
+                    let d = Drawing { kind: tool.clone(), pts: vec![pt; draw::need(&tool)], colour: draw::COLOURS[0] };
+                    r.drawings.push(d);
+                    r.sel = Some(r.drawings.len() - 1);
+                    let k = draw::need(&tool) - 1;
+                    r.grab = Some(Grab { kind: GrabKind::Create(k, false), start: (x, y), orig: vec![] });
+                }
+                true
+            } else if let Some(i) = r.sel {
+                let sp = r.screen_pts(&r.drawings[i]);
+                if let Some(k) = (0..sp.len()).filter(|k| (sp[*k].0 - x).hypot(sp[*k].1 - y) < 28.0).min_by(|a, b| (sp[*a].0 - x).hypot(sp[*a].1 - y).total_cmp(&(sp[*b].0 - x).hypot(sp[*b].1 - y))) {
+                    r.grab = Some(Grab { kind: GrabKind::Point(k), start: (x, y), orig: sp });
+                    true
+                } else if draw::distance(&r.drawings[i].kind, &sp, (x, y), plot) < 18.0 {
+                    r.grab = Some(Grab { kind: GrabKind::Body, start: (x, y), orig: sp });
+                    true
+                } else { false }
+            } else { false }
+        };
+        if took { self.as_mut().set_selected(true); self.polish(); }
+        took
+    }
+    fn drag(mut self: Pin<&mut Self>, x: f64, y: f64) {
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.last_px = (x, y);
+            let (Some(i), Some(g)) = (r.sel, r.grab.as_ref()) else { return };
+            let (dx, dy) = (x - g.start.0, y - g.start.1);
+            let new: Vec<(i64, f64)> = match g.kind {
+                GrabKind::Create(k, _) => { let pt = r.from_screen((x, y - 40.0), true); let mut p = r.drawings[i].pts.clone(); p[k] = pt; p }
+                GrabKind::Point(k) => { let pt = r.from_screen((g.orig[k].0 + dx, g.orig[k].1 + dy), true); let mut p = r.drawings[i].pts.clone(); p[k] = pt; p }
+                // the whole thing keeps its shape: the same shift for every point, no magnet
+                GrabKind::Body => g.orig.iter().map(|o| r.from_screen((o.0 + dx, o.1 + dy), false)).collect(),
+            };
+            r.drawings[i].pts = new;
+        }
+        self.polish();
+    }
+    fn release(mut self: Pin<&mut Self>) {
+        let Some(g) = self.as_mut().rust_mut().grab.take() else { return };
+        let (start, last) = (g.start, self.rust().last_px);
+        let tool = self.rust().tool.to_string();
+        let near = (last.0 - start.0).hypot(last.1 - start.1) < 12.0;
+        if let GrabKind::Create(_, second) = g.kind {
+            if draw::need(&tool) == 2 && !second && near {
+                // a tap: the second point comes with the next one
+                self.as_mut().set_pending(true);
+                self.polish();
+                return;
+            }
+            self.as_mut().set_pending(false);
+            self.as_mut().set_tool(QString::default());
+        }
+        self.as_mut().save_drawings();
+        self.polish();
+    }
+    fn choose(mut self: Pin<&mut Self>, x: f64, y: f64) {
+        let (plot, _) = self.rust().geom;
+        let hit = {
+            let r = self.rust();
+            (0..r.drawings.len()).rev().map(|i| (i, draw::distance(&r.drawings[i].kind, &r.screen_pts(&r.drawings[i]), (x, y), plot))).filter(|(_, d)| *d < 18.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|h| h.0)
+        };
+        self.as_mut().rust_mut().sel = hit;
+        self.as_mut().set_selected(hit.is_some());
+        self.polish();
+    }
+    fn remove_selected(mut self: Pin<&mut Self>) {
+        if let Some(i) = self.as_mut().rust_mut().sel.take() { self.as_mut().rust_mut().drawings.remove(i); }
+        self.as_mut().set_selected(false);
+        self.as_mut().set_pending(false);
+        self.as_mut().set_tool(QString::default());
+        self.as_mut().rust_mut().grab = None;
+        self.as_mut().save_drawings();
+        self.polish();
+    }
+    fn clear_drawings(mut self: Pin<&mut Self>) {
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.drawings.clear();
+            r.sel = None;
+            r.grab = None;
+        }
+        self.as_mut().set_selected(false);
+        self.as_mut().set_pending(false);
+        self.as_mut().set_tool(QString::default());
+        self.as_mut().save_drawings();
+        self.polish();
+    }
+    fn paint_selected(mut self: Pin<&mut Self>, colour: &QString) {
+        if let (Some(c), Some(i)) = (draw::parse_hex(&colour.to_string()), self.rust().sel) {
+            self.as_mut().rust_mut().drawings[i].colour = c;
+            self.as_mut().save_drawings();
+            self.polish();
+        }
+    }
+    fn save_drawings(self: Pin<&mut Self>) {
+        let r = self.rust();
+        if !r.symbol.is_empty() { draw::save(&r.symbol, &r.drawings); }
+    }
+    fn set_scripts(mut self: Pin<&mut Self>, json: &QString) {
+        let v: serde_json::Value = serde_json::from_str(&json.to_string()).unwrap_or_default();
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.scripts = v.as_array().into_iter().flatten().filter_map(|s| {
+                let params = s["params"].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_f64()?))).collect()).unwrap_or_default();
+                Some((s["id"].as_str()?.to_string(), (s["code"].as_str()?.to_string(), params)))
+            }).collect();
+            r.calc_inds();
+        }
+        self.polish();
+    }
+    fn trial(&self, code: &QString, params: &QString) -> QString {
+        let params: HashMap<String, f64> = serde_json::from_str::<serde_json::Value>(&params.to_string()).ok()
+            .and_then(|v| v.as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_f64()?))).collect())).unwrap_or_default();
+        let r = self.rust();
+        let out = match script::run(&code.to_string(), &r.bars, &params) {
+            Ok(x) => json!({ "error": null, "log": x.log, "inputs": x.inputs, "name": x.ind.name, "overlay": x.ind.overlay, "plots": x.ind.lines.len() }),
+            Err(e) => json!({ "error": e }),
+        };
+        QString::from(&out.to_string())
+    }
+    fn examples(&self) -> QString {
+        QString::from(&json!(script::EXAMPLES).to_string())
+    }
+    fn indicators(mut self: Pin<&mut Self>, specs: &QString) {
+        let list: Vec<String> = specs.to_string().split(',').filter(|s| !s.is_empty()).map(String::from).collect();
+        if list == self.rust().specs { return; }
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.specs = list;
+            r.calc_inds();
+        }
+        self.polish();
     }
     fn footprint(mut self: Pin<&mut Self>, mode: &QString) {
         let m = mode.to_string();
@@ -758,6 +1042,17 @@ impl Pen<'_> {
             }
         }
     }
+    /// A line cut to the rectangle
+    fn seg(&mut self, p: (f64, f64), q: (f64, f64), w: f64, col: Rgba, r: (f64, f64, f64, f64)) {
+        if let Some((p, q)) = clip(p, q, r) { self.line(p, q, w, col); }
+    }
+    /// A round spot
+    fn dot(&mut self, p: (f64, f64), r: f64, c: Rgba) {
+        let pt = |k: usize| { let t = k as f64 / 10.0 * std::f64::consts::TAU; (p.0 + r * t.cos(), p.1 + r * t.sin()) };
+        for k in 0..10 {
+            for (x, y) in [p, pt(k), pt(k + 1)] { self.at(x, y, c); }
+        }
+    }
     fn at(&mut self, x: f64, y: f64, c: Rgba) {
         self.v.extend_from_slice(&(x as f32).to_ne_bytes());
         self.v.extend_from_slice(&(y as f32).to_ne_bytes());
@@ -805,6 +1100,33 @@ impl Pen<'_> {
     }
 }
 
+fn hex(c: [u8; 3]) -> String { format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]) }
+
+/// The part of the segment p-q inside the rectangle (x0, y0, x1, y1), if any (Liang-Barsky)
+fn clip(p: (f64, f64), q: (f64, f64), r: (f64, f64, f64, f64)) -> Option<((f64, f64), (f64, f64))> {
+    let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (d, d0) in [(-dx, p.0 - r.0), (dx, r.2 - p.0), (-dy, p.1 - r.1), (dy, r.3 - p.1)] {
+        if d == 0.0 {
+            if d0 < 0.0 { return None; }
+        } else {
+            let t = d0 / d;
+            if d < 0.0 { if t > t1 { return None; } t0 = t0.max(t); } else { if t < t0 { return None; } t1 = t1.min(t); }
+        }
+    }
+    Some(((p.0 + dx * t0, p.1 + dy * t0), (p.0 + dx * t1, p.1 + dy * t1)))
+}
+
+/// A series as a line over the bars `range`, cut to `rect`
+#[allow(clippy::too_many_arguments)]
+fn trace(pen: &mut Pen, vals: &[f64], range: (usize, usize), x: &impl Fn(f64) -> f64, y: &impl Fn(f64) -> f64, rect: (f64, f64, f64, f64), width: f64, col: [u8; 3]) {
+    for i in range.0.max(1)..range.1.min(vals.len()) {
+        let (v, w) = (vals[i - 1], vals[i]);
+        if !v.is_finite() || !w.is_finite() { continue; }
+        if let Some((p, q)) = clip((x(i as f64 - 1.0), y(v)), (x(i as f64), y(w)), rect) { pen.line(p, q, width, a(col, 255)); }
+    }
+}
+
 /// 1, 2, 2.5 or 5 by a power of ten, at least `min`
 fn nice(min: f64) -> f64 {
     let p = 10f64.powf(min.log10().floor());
@@ -834,6 +1156,7 @@ impl ChartRust {
             self.hi = hi + span * 0.10;
         }
         let (lo, hi, ph) = (self.lo, self.hi, s.ph);
+        self.geom = (plot, ph);
         let y = |p: f64| (hi - p) / (hi - lo) * ph;
         let price_at = |py: f64| hi - py / ph * (hi - lo);
 
@@ -922,10 +1245,97 @@ impl ChartRust {
             }
         }
 
+        // indicators over the price: Bollinger and so on
+        let range = (first, (last + 1).min(n));
+        for ind in self.inds.iter().filter(|i| i.overlay) {
+            if let Some((la, lb, c)) = ind.fill {
+                let (va, vb) = (&ind.lines[la].vals, &ind.lines[lb].vals);
+                for i in range.0.max(1)..range.1.min(va.len()).min(vb.len()) {
+                    let (a0, a1, b0, b1) = (va[i - 1], va[i], vb[i - 1], vb[i]);
+                    let (xa, xb) = (x(i as f64 - 1.0), x(i as f64));
+                    if ![a0, a1, b0, b1].iter().all(|v| v.is_finite()) || xb <= 0.0 || xa >= plot { continue; }
+                    let (x0, x1) = (xa.max(0.0), xb.min(plot));
+                    let at = |u: f64, v: f64, xx: f64| y(u + (v - u) * (xx - xa) / (xb - xa)).clamp(0.0, ph);
+                    let col = a(c, 28);
+                    let (ya0, ya1, yb0, yb1) = (at(a0, a1, x0), at(a0, a1, x1), at(b0, b1, x0), at(b0, b1, x1));
+                    for (px, py) in [(x0, ya0), (x1, ya1), (x0, yb0), (x1, ya1), (x1, yb1), (x0, yb0)] { pen.at(px, py, col); }
+                }
+            }
+            for l in &ind.lines { trace(pen, &l.vals, range, &x, &y, (0.0, 0.0, plot, ph), 1.4, l.colour); }
+        }
+
+        // what the user drew
+        let (mut dtexts, mut dlabels) = (vec![], vec![]);
+        let clipr = (0.0, 0.0, plot, ph);
+        for (k, d) in self.drawings.iter().enumerate() {
+            let on = self.sel == Some(k);
+            let (c, w) = (d.colour, if on { 2.6 } else { 1.8 });
+            let sp = self.screen_pts(d);
+            let far = |p: (f64, f64), q: (f64, f64), k: f64| { let l = (q.0 - p.0).hypot(q.1 - p.1).max(1e-9); (p.0 + (q.0 - p.0) / l * k, p.1 + (q.1 - p.1) / l * k) };
+            match (d.kind.as_str(), sp.as_slice()) {
+                ("trend", [p, q]) => pen.seg(*p, *q, w, a(c, 255), clipr),
+                ("ray", [p, q]) if p != q => pen.seg(*p, far(*p, *q, 1e5), w, a(c, 255), clipr),
+                ("line", [p, q]) if p != q => pen.seg(far(*p, *q, -1e5), far(*p, *q, 1e5), w, a(c, 255), clipr),
+                ("hline", [p]) => {
+                    pen.seg((0.0, p.1), (plot, p.1), w, a(c, 255), clipr);
+                    if p.1 > 0.0 && p.1 < ph { dlabels.push(json!([p.1, fmt::price(d.pts[0].1), hex(c)])); }
+                }
+                ("vline", [p]) => pen.seg((p.0, 0.0), (p.0, s.r1), w, a(c, 255), (0.0, 0.0, plot, s.r1)),
+                ("rect", [p, q]) => {
+                    let (x0, x1, y0, y1) = (p.0.min(q.0).clamp(0.0, plot), p.0.max(q.0).clamp(0.0, plot), p.1.min(q.1).clamp(0.0, ph), p.1.max(q.1).clamp(0.0, ph));
+                    pen.rect(x0, y0, x1, y1, a(c, 38));
+                    for (u, v) in [((p.0, p.1), (q.0, p.1)), ((q.0, p.1), (q.0, q.1)), ((q.0, q.1), (p.0, q.1)), ((p.0, q.1), (p.0, p.1))] { pen.seg(u, v, w, a(c, 255), clipr); }
+                }
+                ("fib", [p, q]) => {
+                    let x0 = p.0.min(q.0);
+                    let levels: Vec<f64> = draw::FIB.iter().map(|f| d.pts[1].1 + (d.pts[0].1 - d.pts[1].1) * f).collect();
+                    for (j, f) in draw::FIB.iter().enumerate() {
+                        let yy = y(levels[j]);
+                        if j > 0 {
+                            let up = y(levels[j - 1]);
+                            pen.rect(x0.clamp(0.0, plot), up.min(yy).clamp(0.0, ph), plot, up.max(yy).clamp(0.0, ph), a(c, if j % 2 == 1 { 22 } else { 8 }));
+                        }
+                        pen.seg((x0, yy), (plot, yy), if on { 1.8 } else { 1.2 }, a(c, 220), clipr);
+                        if yy > 8.0 && yy < ph && x0 < plot - 40.0 { dtexts.push(json!([x0.max(0.0) + 4.0, yy - 14.0, format!("{} ({})", fmt::number(*f, 3).trim_end_matches('0').trim_end_matches(|c| c == '.' || c == ','), fmt::price(levels[j])), hex(c)])); }
+                    }
+                    pen.seg(*p, *q, 1.0, a(c, 140), clipr);
+                }
+                _ => {}
+            }
+            if on {
+                for h in &sp { pen.dot(*h, 9.0, a([255, 255, 255], 255)); pen.dot(*h, 6.5, a(c, 255)); }
+            }
+        }
+
         // the panes below: RSI Modificado (0 to 100, more if it goes past them), open interest, delta
         let mut scales = vec![];
         for &(kind, r0, r1) in &s.panes {
             pen.rect(0.0, r0 - 8.0, s.w, r0 - 7.0, a([255, 255, 255], 30));
+            if kind >= 10 {
+                let ind = &self.inds[kind as usize - 10];
+                let seen: Vec<f64> = ind.lines.iter().flat_map(|l| l.vals[first.min(l.vals.len())..last.min(l.vals.len())].iter().copied()).chain(ind.levels.iter().map(|l| l.0)).chain(ind.lines.iter().filter(|l| l.hist).map(|_| 0.0)).filter(|v| v.is_finite()).collect();
+                let (mut top, mut bot) = ind.fixed.map_or_else(|| seen.iter().fold((f64::MIN, f64::MAX), |(t, b), v| (t.max(*v), b.min(*v))), |(b, t)| (t, b));
+                if top < bot { scales.push((r0, r1, 0.0, 0.0)); continue; }
+                if ind.fixed.is_none() { let m = ((top - bot) * 0.1).max(top.abs() * 1e-6).max(1e-9); (top, bot) = (top + m, bot - m); }
+                if top - bot < 1e-12 { top = bot + 1e-9; }
+                scales.push((r0, r1, top, bot));
+                let ry = |q: f64| r0 + (top - q) / (top - bot) * (r1 - r0);
+                if ind.fixed.is_some() && ind.levels.len() >= 2 {
+                    pen.rect(0.0, ry(ind.levels[0].0), plot, ry(ind.levels[ind.levels.len() - 1].0), a(ind.lines[0].colour, 18));
+                }
+                for (q, c) in &ind.levels { pen.dashes(0.0, plot, ry(*q), a(*c, 120)); prices.push(json!([ry(*q), fmt::number(*q, 0)])); }
+                if ind.fixed.is_none() { for q in [top - (top - bot) * 0.15, bot + (top - bot) * 0.15] { prices.push(json!([ry(q), fmt::compact(q)])); } }
+                for l in ind.lines.iter().filter(|l| l.hist) {
+                    let half = (body / 2.0).max(px1 / 2.0);
+                    for i in first..last.min(l.vals.len()) {
+                        let v = l.vals[i];
+                        if !v.is_finite() { continue; }
+                        pen.rect((x(i as f64) - half).max(0.0), ry(v.max(0.0)).max(r0), (x(i as f64) + half).min(plot), ry(v.min(0.0)).min(r1), a(l.colour, if v >= 0.0 { 210 } else { 120 }));
+                    }
+                }
+                for l in ind.lines.iter().filter(|l| !l.hist) { trace(pen, &l.vals, range, &x, &ry, (0.0, r0, plot, r1), 1.6, l.colour); }
+                continue;
+            }
             let value = |i: usize| match kind { 0 => self.rsi.get(i).copied().filter(|v| v.is_finite()), k => self.srv[k as usize - 1].bars.get(&self.bars[i].time).copied() };
             let v: Vec<f64> = (first..last.max(first + 1)).filter_map(value).collect();
             let (mut top, mut bot) = v.iter().fold((f64::MIN, f64::MAX), |(t, b), v| (t.max(*v), b.min(*v)));
@@ -986,7 +1396,7 @@ impl ChartRust {
             pen.vline(vx, 0.0, s.r1, a(GREY, 200));
             pen.hline(0.0, plot, cy, a(GREY, 200));
             let label = if cy <= ph { let p = price_at(cy); fmt::number(p, dec.max(fmt::decimals(p).min(dec + 1))) } else {
-                s.panes.iter().zip(&scales).find(|(p, _)| cy <= p.2).map_or(String::new(), |(p, (r0, r1, t, b))| { let v = t - (cy - r0) / (r1 - r0) * (t - b); if p.0 == 0 { fmt::number(v, 1) } else { fmt::compact(v) } })
+                s.panes.iter().zip(&scales).find(|(p, _)| cy <= p.2).map_or(String::new(), |(p, (r0, r1, t, b))| { let v = t - (cy - r0) / (r1 - r0) * (t - b); if p.0 == 0 || p.0 >= 10 { fmt::number(v, 1) } else { fmt::compact(v) } })
             };
             cross = json!({ "x": vx, "y": cy, "raw": if cy <= ph { json!(round_to(price_at(cy), dec)) } else { json!(null) }, "price": label, "time": fmt::full_time(self.bars[shown].time, self.iv) });
             if let (Some(h), true) = (&self.heat, cy <= ph) {
@@ -1012,17 +1422,28 @@ impl ChartRust {
         let chg = (b.close / b.open - 1.0) * 100.0;
         let panes: Vec<_> = s.panes.iter().map(|&(k, r0, _)| {
             let (name, colour, text) = match k {
-                0 => ("RSI Modificado", "#5bb3f8", if self.rsi[shown].is_finite() { fmt::number(self.rsi[shown], 1) } else { String::new() }),
+                k if k >= 10 => {
+                    let ind = &self.inds[k as usize - 10];
+                    let at = |l: &ind::Line| l.vals.get(shown).copied().filter(|v| v.is_finite()).map(|v| fmt::number(v, 2));
+                    let text = if ind.lines.len() == 1 { ind.lines[0].vals.get(shown).copied().filter(|v| v.is_finite()).map_or(String::new(), |v| fmt::number(v, 2)) }
+                        else { ind.lines.iter().filter_map(|l| at(l).map(|v| format!("{} {v}", l.name))).collect::<Vec<_>>().join("  ") };
+                    (ind.name.as_str(), hex(ind.lines[0].colour), text)
+                }
+                0 => ("RSI Modificado", "#5bb3f8".into(), if self.rsi[shown].is_finite() { fmt::number(self.rsi[shown], 1) } else { String::new() }),
                 k => {
                     let q = &self.srv[k as usize - 1];
                     let v = q.bars.get(&self.bars[shown].time).map_or(String::new(), |v| if k == 1 { fmt::compact(*v) } else { format!("{}{} $", if *v > 0.0 { "+" } else { "" }, fmt::compact(*v)) });
-                    (if k == 1 { "Open interest" } else { "Delta agresivo" }, if k == 1 { "#00e5ff" } else { "#00ffb7" }, if q.note.is_empty() { v } else { q.note.clone() })
+                    (if k == 1 { "Open interest" } else { "Delta agresivo" }, (if k == 1 { "#00e5ff" } else { "#00ffb7" }).into(), if q.note.is_empty() { v } else { q.note.clone() })
                 }
             };
             json!([r0 - 4.0, format!("{name} {text}"), colour])
         }).collect();
+        let over: Vec<_> = self.inds.iter().filter(|i| i.overlay).map(|i| {
+            let v: Vec<String> = i.lines.iter().filter_map(|l| l.vals.get(shown).copied().filter(|v| v.is_finite()).map(|v| fmt::price(v))).collect();
+            json!([format!("{}  {}", i.name, v.join("  ")), hex(i.lines[0].colour)])
+        }).collect();
         let scene = json!({
-            "prices": prices, "times": times, "ph": ph, "panes": panes, "foot": foot_text, "timeTop": s.h - TIME_H,
+            "errs": self.errs, "over": over, "dtexts": dtexts, "dlabels": dlabels, "prices": prices, "times": times, "ph": ph, "panes": panes, "foot": foot_text, "timeTop": s.h - TIME_H,
             "last": { "y": ly.clamp(9.0, ph - 9.0), "price": fmt::price(now.close), "count": count, "up": up },
             "cross": cross, "marks": marks,
             "bar": { "o": fmt::price(b.open), "h": fmt::price(b.high), "l": fmt::price(b.low), "c": fmt::price(b.close), "v": fmt::compact(b.vol),

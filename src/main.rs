@@ -3,15 +3,19 @@
 
 mod calc;
 mod chart;
+mod draw;
 mod feed;
 mod alerts;
 mod fmt;
 mod foot;
 mod hlcalc;
 mod hub;
+mod icons;
+mod ind;
 mod market;
 mod funds;
 mod net;
+mod script;
 mod sign;
 mod single;
 mod vault;
