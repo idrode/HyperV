@@ -1,94 +1,100 @@
-<p align="center"><img src="hyperv.png" width="128" alt="Icono de hyperV"></p>
+<p align="center"><img src="hyperv.png" width="128" alt="hyperV icon"></p>
 
 # hyperV
 
-Terminal de gráficos cripto **nativa, pensada para teléfonos con Linux en ARM**: Rust + QML (cxx-qt 0.8), sin navegador ni Electron, para manejarla con el dedo. Se desarrolla y se usa en un RedMagic 9S Pro con [Arch Linux ARM](https://github.com/idrode/9SproARCH).
+<p align="center"><b>English</b> · <a href="README.es.md">Español</a></p>
 
-- Gráficos de Binance (spot y perpetuos) y Hyperliquid en vivo.
-- Volumen, RSI, Bollinger, ADX, RSI Modificado, Liquidaciones, footprint, herramientas de dibujo e indicadores propios en Rhai.
-- Vistas de Hyperliquid: ranking, mapas, flujo, ballenas y wallet.
-- Fondos y órdenes en Hyperliquid por WalletConnect (**todavía sin probar con una cuenta real**).
-- Avisos de precio.
+A **native crypto charting terminal built for ARM Linux phones**: Rust + QML (cxx-qt 0.8), no browser and no Electron, made to be used with your fingers. It is developed and used on a RedMagic 9S Pro running [Arch Linux ARM](https://github.com/idrode/9SproARCH).
 
-## Capturas
+The app's interface is in Spanish.
+
+- Live charts from Binance (spot and perpetuals) and Hyperliquid.
+- Volume, RSI, Bollinger, ADX, Modified RSI, Liquidations, footprint, drawing tools and your own indicators written in Rhai.
+- Hyperliquid views: ranking, maps, flow, whales and wallet.
+- Funds and orders on Hyperliquid through WalletConnect (**not yet tested with a real account**).
+- Price alerts.
+
+## Screenshots
 
 <p align="center">
-  <img src="capturas/grafico.png" width="260" alt="Gráfico de BTC con Bollinger, liquidaciones, volumen, RSI y ADX">
-  <img src="capturas/mapa.png" width="260" alt="Mapa de Hyperliquid por funding anual">
-  <img src="capturas/liquidaciones.png" width="260" alt="Liquidaciones estimadas de BTC y densidad por cambio de open interest">
-  <img src="capturas/ballenas.png" width="260" alt="Ballenas: posiciones de las mayores cuentas de Hyperliquid">
-  <img src="capturas/flujo.png" width="260" alt="Flujo: dinero que entra y sale por moneda">
+  <img src="capturas/grafico.png" width="260" alt="BTC chart with Bollinger bands, liquidations, volume, RSI and ADX">
+  <img src="capturas/mapa.png" width="260" alt="Hyperliquid map by annualised funding">
+  <img src="capturas/liquidaciones.png" width="260" alt="Estimated BTC liquidations and density by open interest change">
+  <img src="capturas/ballenas.png" width="260" alt="Whales: positions of the largest Hyperliquid accounts">
+  <img src="capturas/flujo.png" width="260" alt="Flow: money moving in and out of each coin">
 </p>
 
-## Datos de Hyperliquid y servidor propio
+## Hyperliquid data and your own server
 
-Los datos salen de las API públicas de Binance y Hyperliquid. Hyperliquid no guarda parte del pasado, así que algunas funciones usan un servidor propio que recopila datos de su API con [hl-oi-collector](https://github.com/idrode/hl-oi-collector):
+The data comes from the public Binance and Hyperliquid APIs. Hyperliquid does not keep part of the past, so some features use your own server, which collects data from its API with [hl-oi-collector](https://github.com/idrode/hl-oi-collector):
 
-- Indicadores de open interest y delta agresivo en el gráfico.
-- Historial del footprint en Hyperliquid.
-- Historial de ΔOI, flujo, densidad de liquidaciones y CVD en las vistas.
+- Open interest and aggressive delta indicators on the chart.
+- Footprint history on Hyperliquid.
+- History of ΔOI, flow, liquidation density and CVD in the views.
 
-La dirección del servidor se pone en la vista Ranking. Sin él, la app funciona igual, pero esos datos faltan o solo se acumulan en vivo mientras está abierta.
+The server address is set in the Ranking view. Without it the app still works, but that data is missing or only builds up live while the app is open.
 
-## Código
+## Code
 
-- `src/net.rs`: Binance spot y perpetuos, Hyperliquid: historial por HTTP y en vivo por WebSocket (un hilo cada uno).
-  Futuros de Binance: `wss://fstream.binance.com/market/stream`; la ruta antigua `/stream` conecta y no manda nada.
-- `src/calc.rs`: RSI Modificado, Liquidaciones (ΔOI) y su mapa de calor. Puro.
-- `src/chart.rs`: `Chart`: velas, vista, gestos ya traducidos, y los triángulos que dibuja la GPU. Los textos van a QML en `scene` (JSON).
-- `src/hub.rs`: `Hub`: lista con precios, buscador, ajustes en `~/.config/hyperv-nativa/state.json`.
-- `cpp/meshitem.h`: pasa a la GPU lo que calculó Rust (triángulos, la imagen del mapa y las cifras del footprint).
-- `src/ind.rs`: indicadores integrados (RSI 14 de Wilder, Bollinger, ADX con +DI/−DI) como `Ind`: líneas sobre el precio o en un panel. Los scripts dan lo mismo.
-- `src/draw.rs`: dibujos del usuario (tendencia, rayo, recta, horizontal, vertical, rectángulo, Fibonacci). Puntos en (tiempo, precio), guardados por símbolo en `~/.config/hyperv-nativa/drawings.json`.
-- `src/script.rs`: indicadores propios en Rhai (`indicator`, `input`, `plot`, `plot_hist`, `hline`, `scale`, `fill_between`; series `close`…, `sma ema rma wma stdev highest lowest rsi atr cross_over`…). Se guardan en los ajustes (`scripts`); editor en `qml/ScriptSheet.qml`.
-- `src/icons.rs`, `cpp/roundicon.h`: logos de las monedas: Binance, si no Hyperliquid, redondeados a PNG en `~/.cache/hyperv-nativa/icons` (fichero vacío = no hay, se reintenta a los 30 días). Sin logo, la inicial.
-- `src/foot.rs`: footprint (operaciones de Binance, o el servidor de OI en Hyperliquid).
-- `src/market.rs`, `hlcalc.rs`, `views.rs`: `Market`: datos, cuentas y JSON de las vistas de Hyperliquid.
-- `src/funds.rs`: `Funds`: cuenta, órdenes y traspasos. **Dinero real.** `sign.rs` firma, `wc.rs` es WalletConnect
-  (abre el relé solo mientras empareja o pide una firma), `vault.rs` guarda secretos en `~/.local/share/hyperv-nativa` (0600).
-- `src/alerts.rs`: avisos de precio; `--alerts` los vigila (lo arranca `Crypto.qml` de la shell si hay alguno pendiente).
-- `qml/`: `Main`, `ChartPage` (gráfico y dedos), `ListPage`, `IndicatorSheet`, `MarketPage` (base de las vistas) y una página por vista.
+- `src/net.rs`: Binance spot and perpetuals, Hyperliquid: history over HTTP and live data over WebSocket (one thread each).
+  Binance futures: `wss://fstream.binance.com/market/stream`; the old `/stream` path connects but sends nothing.
+- `src/calc.rs`: Modified RSI, Liquidations (ΔOI) and their heatmap. Pure functions.
+- `src/chart.rs`: `Chart`: candles, viewport, already translated gestures, and the triangles the GPU draws. Text goes to QML in `scene` (JSON).
+- `src/hub.rs`: `Hub`: price list, search, settings in `~/.config/hyperv-nativa/state.json`.
+- `cpp/meshitem.h`: hands the GPU what Rust computed (triangles, the heatmap image and the footprint figures).
+- `src/ind.rs`: built-in indicators (Wilder's RSI 14, Bollinger, ADX with +DI/−DI) as `Ind`: lines over the price or in a panel. Scripts return the same type.
+- `src/draw.rs`: user drawings (trend line, ray, extended line, horizontal, vertical, rectangle, Fibonacci). Points are (time, price), saved per symbol in `~/.config/hyperv-nativa/drawings.json`.
+- `src/script.rs`: your own indicators in Rhai (`indicator`, `input`, `plot`, `plot_hist`, `hline`, `scale`, `fill_between`; series `close`…, `sma ema rma wma stdev highest lowest rsi atr cross_over`…). Saved in the settings (`scripts`); editor in `qml/ScriptSheet.qml`.
+- `src/icons.rs`, `cpp/roundicon.h`: coin logos: from Binance, otherwise Hyperliquid, rounded to PNG in `~/.cache/hyperv-nativa/icons` (empty file = no logo, retried after 30 days). Without a logo, the initial is shown.
+- `src/foot.rs`: footprint (Binance trades, or the OI server on Hyperliquid).
+- `src/market.rs`, `hlcalc.rs`, `views.rs`: `Market`: data, calculations and JSON for the Hyperliquid views.
+- `src/funds.rs`: `Funds`: account, orders and transfers. **Real money.** `sign.rs` signs, `wc.rs` is WalletConnect
+  (opens the relay only while pairing or requesting a signature), `vault.rs` keeps secrets in `~/.local/share/hyperv-nativa` (0600).
+- `src/alerts.rs`: price alerts; `--alerts` watches them (started by the shell's `Crypto.qml` if any is pending).
+- `qml/`: `Main`, `ChartPage` (chart and touch), `ListPage`, `IndicatorSheet`, `MarketPage` (base of the views) and one page per view.
 
-## Compilar, probar, instalar
+## Build, test, install
 
 ```sh
 cargo build --release && cargo test
-target/release/hyperv-nativa --dump BINANCE:BTCUSDT 1h | node tests/compare.mjs ~/velas-app   # contra el código de hyperV
-target/release/hyperv-nativa --dump-hl | node tests/compare-hl.mjs ~/velas-app       # vistas de Hyperliquid
+target/release/hyperv-nativa --dump BINANCE:BTCUSDT 1h | node tests/compare.mjs ~/velas-app   # against the hyperV code
+target/release/hyperv-nativa --dump-hl | node tests/compare-hl.mjs ~/velas-app       # Hyperliquid views
 target/release/hyperv-nativa --dump-foot BINANCE:BTCUSDT 5m | node tests/compare-foot.mjs ~/velas-app
-target/release/hyperv-nativa --dump-sign | node tests/compare-sign.mjs ~/velas-app   # firmas y órdenes, sin red
-target/release/hyperv-nativa --order-test      # testnet con clave nueva: qué dirección lee en cada firma
-stdbuf -oL target/release/hyperv-nativa --wc-test | node tests/wallet.mjs ~/velas-app   # empareja con una wallet de prueba
-scp target/release/hyperv-nativa MOVIL:/tmp/     # y a ~/.local/bin (mismo Qt en los dos)
+target/release/hyperv-nativa --dump-sign | node tests/compare-sign.mjs ~/velas-app   # signatures and orders, offline
+target/release/hyperv-nativa --order-test      # testnet with a new key: which address each signature resolves to
+stdbuf -oL target/release/hyperv-nativa --wc-test | node tests/wallet.mjs ~/velas-app   # pairs with a test wallet
+scp target/release/hyperv-nativa PHONE:/tmp/     # then into ~/.local/bin (same Qt on both)
 ```
 
-Sin dedo: `--symbol=HYPERLIQUID:HYPE --tf=1h --all --list --search=pepe --sheet --cross --bench`
-(`--bench`: a los 8 s se mueve sola 6 s y escribe los fps; hace falta `QT_FORCE_STDERR_LOGGING=1`).
+This version replaces an earlier one written in Electron. The `tests/*.mjs` scripts compare against it and need its code (`~/velas-app`), which is not in this repository.
 
-Capturas sin pantalla, con lo que dibuja la GPU: `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi QSG_RHI_BACKEND=opengl`
-y `--new --shots=DIR --steps=chart,funds --every=4000 --size=558x1130 [--view= --ind= --foot= --tab=trade --usd=250]`,
-con `XDG_CONFIG_HOME` y `XDG_DATA_HOME` propios para no tocar los ajustes ni las claves.
+Without touching the screen: `--symbol=HYPERLIQUID:HYPE --tf=1h --all --list --search=pepe --sheet --cross --bench`
+(`--bench`: after 8 s it scrolls by itself for 6 s and prints the fps; needs `QT_FORCE_STDERR_LOGGING=1`).
 
-## Reglas de Fondos
+Headless screenshots of what the GPU draws: `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi QSG_RHI_BACKEND=opengl`
+and `--new --shots=DIR --steps=chart,funds --every=4000 --size=558x1130 [--view= --ind= --foot= --tab=trade --usd=250]`,
+with their own `XDG_CONFIG_HOME` and `XDG_DATA_HOME` so your settings and keys are not touched.
 
-- La clave de operar no puede retirar. Va cifrada con contraseña (scrypt + ChaCha20-Poly1305) y se cierra al salir de la vista
-  más de 20 s o apagar la pantalla. La wallet firma autorizar, depositar, retirar y traspasar.
-- Mainnet pide escribir CONFIRMO en cada orden que abre; cerrar y cancelar piden un segundo toque.
-- Una orden se envía una sola vez: si se corta la red no se repite sola. Cerrar y SL/TP leen antes el tamaño real.
-- No se abre con la autorización a menos de 5 días de caducar.
+## Funds rules
 
-## Fases
+- The trading key cannot withdraw. It is stored encrypted with a password (scrypt + ChaCha20-Poly1305) and locks after you leave the view
+  for more than 20 s or turn the screen off. The wallet signs authorising, depositing, withdrawing and transferring.
+- Mainnet requires typing CONFIRMO for every order that opens a position; closing and cancelling require a second tap.
+- An order is sent only once: if the network drops it is not resent. Close and SL/TP read the real size first.
+- No position is opened when the authorisation expires in less than 5 days.
 
-1. Gráfico, lista, volumen, RSI Modificado, Liquidaciones. **Hecha (21-12-2026).**
-2. Vistas de Hyperliquid, OI y delta del servidor, footprint. **Hecha.**
-3. Widgets del escritorio, precio en la isla y avisos. **Hecha.** La parte QML está en la shell del móvil
-   (`9SproARCH/rootfs/shell/{Crypto,CryptoWidget,WidgetSheet,Island,Notifs}.qml`).
-   `--feed SÍMBOLO...` escribe precios en JSON, `--symbols` la lista de monedas. Una sola ventana
-   (`src/single.rs`): abrir otra vez con `--symbol=X` cambia la moneda de la que ya está; `--new` lo evita.
-4. Fondos: wallet y órdenes. **Escrita**; falta probarla con una cuenta de verdad, primero en testnet.
+## Phases
 
-No habrá editor Pine: los indicadores propios se escriben en Rhai.
+1. Chart, list, volume, Modified RSI, Liquidations. **Done (2026-12-21).**
+2. Hyperliquid views, server OI and delta, footprint. **Done.**
+3. Desktop widgets, price in the island and alerts. **Done.** The QML side lives in the phone's shell
+   ([9SproARCH](https://github.com/idrode/9SproARCH), `rootfs/shell/{Crypto,CryptoWidget,WidgetSheet,Island,Notifs}.qml`).
+   `--feed SYMBOL...` writes prices as JSON, `--symbols` the coin list. Single window
+   (`src/single.rs`): opening again with `--symbol=X` switches the coin of the running one; `--new` skips that.
+4. Funds: wallet and orders. **Written**; still to be tested with a real account, on testnet first.
 
-## Licencia
+There will be no Pine editor: your own indicators are written in Rhai.
+
+## License
 
 [MIT](LICENSE).
