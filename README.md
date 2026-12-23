@@ -17,6 +17,7 @@ Terminal de gráficos cripto **nativa, pensada para teléfonos con Linux en ARM*
   <img src="capturas/mapa.png" width="260" alt="Mapa de Hyperliquid por funding anual">
   <img src="capturas/liquidaciones.png" width="260" alt="Liquidaciones estimadas de BTC y densidad por cambio de open interest">
   <img src="capturas/ballenas.png" width="260" alt="Ballenas: posiciones de las mayores cuentas de Hyperliquid">
+  <img src="capturas/flujo.png" width="260" alt="Flujo: dinero que entra y sale por moneda">
 </p>
 
 ## Datos de Hyperliquid y servidor propio
