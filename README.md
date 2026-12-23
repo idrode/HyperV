@@ -15,6 +15,7 @@ Terminal de gráficos cripto **nativa, pensada para teléfonos con Linux en ARM*
 <p align="center">
   <img src="capturas/grafico.png" width="260" alt="Gráfico de BTC con Bollinger, liquidaciones, volumen, RSI y ADX">
   <img src="capturas/mapa.png" width="260" alt="Mapa de Hyperliquid por funding anual">
+  <img src="capturas/liquidaciones.png" width="260" alt="Liquidaciones estimadas de BTC y densidad por cambio de open interest">
 </p>
 
 ## Datos de Hyperliquid y servidor propio
