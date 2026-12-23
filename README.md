@@ -10,6 +10,12 @@ Terminal de gráficos cripto **nativa, pensada para teléfonos con Linux en ARM*
 - Fondos y órdenes en Hyperliquid por WalletConnect (**todavía sin probar con una cuenta real**).
 - Avisos de precio.
 
+## Capturas
+
+<p align="center">
+  <img src="capturas/grafico.png" width="260" alt="Gráfico de BTC con Bollinger, liquidaciones, volumen, RSI y ADX">
+</p>
+
 ## Datos de Hyperliquid y servidor propio
 
 Los datos salen de las API públicas de Binance y Hyperliquid. Hyperliquid no guarda parte del pasado, así que algunas funciones usan un servidor propio que recopila datos de su API con [hl-oi-collector](https://github.com/idrode/hl-oi-collector):
