@@ -9,7 +9,7 @@ A **native crypto charting terminal built for ARM Linux phones**: Rust + QML (cx
 The app's interface is in Spanish.
 
 - Live charts from Binance (spot and perpetuals) and Hyperliquid.
-- Volume, RSI, Bollinger, ADX, Modified RSI, Liquidations, footprint, drawing tools and your own indicators written in Rhai.
+- Volume, RSI, Bollinger, ADX, Bitcoin's CVDD (on-chain), Modified RSI, Liquidations, footprint, drawing tools and your own indicators written in Rhai.
 - Hyperliquid views: ranking, maps, flow, whales and wallet.
 - Funds and orders on Hyperliquid through WalletConnect (**not yet tested with a real account**).
 - Price alerts.
@@ -44,6 +44,7 @@ The server address is set in the Ranking view. Without it the app still works, b
 - `cpp/meshitem.h`: hands the GPU what Rust computed (triangles, the heatmap image and the footprint figures).
 - `src/ind.rs`: built-in indicators (Wilder's RSI 14, Bollinger, ADX with +DI/−DI) as `Ind`: lines over the price or in a panel. Scripts return the same type.
 - `src/draw.rs`: user drawings (trend line, ray, extended line, horizontal, vertical, rectangle, Fibonacci). Points are (time, price), saved per symbol in `~/.config/hyperv-nativa/drawings.json`.
+- `src/onchain.rs`: Bitcoin's daily CVDD and its price from before the exchanges (2010-2017), from [Bitview](https://bitview.space) (free, no key, data under CC BY 4.0). Kept in `~/.cache/hyperv-nativa/bitview.json`. 1d and 1w bars have a logarithmic scale (LOG button), on by itself with CVDD.
 - `src/script.rs`: your own indicators in Rhai (`indicator`, `input`, `plot`, `plot_hist`, `hline`, `scale`, `fill_between`; series `close`…, `sma ema rma wma stdev highest lowest rsi atr cross_over`…). Saved in the settings (`scripts`); editor in `qml/ScriptSheet.qml`.
 - `src/icons.rs`, `cpp/roundicon.h`: coin logos: from Binance, otherwise Hyperliquid, rounded to PNG in `~/.cache/hyperv-nativa/icons` (empty file = no logo, retried after 30 days). Without a logo, the initial is shown.
 - `src/foot.rs`: footprint (Binance trades, or the OI server on Hyperliquid).

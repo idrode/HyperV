@@ -7,7 +7,7 @@
 Terminal de gráficos cripto **nativa, pensada para teléfonos con Linux en ARM**: Rust + QML (cxx-qt 0.8), sin navegador ni Electron, para manejarla con el dedo. Se desarrolla y se usa en un RedMagic 9S Pro con [Arch Linux ARM](https://github.com/idrode/9SproARCH).
 
 - Gráficos de Binance (spot y perpetuos) y Hyperliquid en vivo.
-- Volumen, RSI, Bollinger, ADX, RSI Modificado, Liquidaciones, footprint, herramientas de dibujo e indicadores propios en Rhai.
+- Volumen, RSI, Bollinger, ADX, CVDD de Bitcoin (on-chain), RSI Modificado, Liquidaciones, footprint, herramientas de dibujo e indicadores propios en Rhai.
 - Vistas de Hyperliquid: ranking, mapas, flujo, ballenas y wallet.
 - Fondos y órdenes en Hyperliquid por WalletConnect (**todavía sin probar con una cuenta real**).
 - Avisos de precio.
@@ -42,6 +42,7 @@ La dirección del servidor se pone en la vista Ranking. Sin él, la app funciona
 - `cpp/meshitem.h`: pasa a la GPU lo que calculó Rust (triángulos, la imagen del mapa y las cifras del footprint).
 - `src/ind.rs`: indicadores integrados (RSI 14 de Wilder, Bollinger, ADX con +DI/−DI) como `Ind`: líneas sobre el precio o en un panel. Los scripts dan lo mismo.
 - `src/draw.rs`: dibujos del usuario (tendencia, rayo, recta, horizontal, vertical, rectángulo, Fibonacci). Puntos en (tiempo, precio), guardados por símbolo en `~/.config/hyperv-nativa/drawings.json`.
+- `src/onchain.rs`: CVDD diario de Bitcoin y su precio de antes de los exchanges (2010-2017), de [Bitview](https://bitview.space) (gratis, sin clave, datos CC BY 4.0). Se guarda en `~/.cache/hyperv-nativa/bitview.json`. En velas de 1d y 1w hay escala logarítmica (botón LOG), que se activa sola con el CVDD.
 - `src/script.rs`: indicadores propios en Rhai (`indicator`, `input`, `plot`, `plot_hist`, `hline`, `scale`, `fill_between`; series `close`…, `sma ema rma wma stdev highest lowest rsi atr cross_over`…). Se guardan en los ajustes (`scripts`); editor en `qml/ScriptSheet.qml`.
 - `src/icons.rs`, `cpp/roundicon.h`: logos de las monedas: Binance, si no Hyperliquid, redondeados a PNG en `~/.cache/hyperv-nativa/icons` (fichero vacío = no hay, se reintenta a los 30 días). Sin logo, la inicial.
 - `src/foot.rs`: footprint (operaciones de Binance, o el servidor de OI en Hyperliquid).

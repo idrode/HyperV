@@ -128,6 +128,29 @@ pub fn adx(bars: &[Bar], n: usize) -> Ind {
     }
 }
 
+/// CVDD over the price of Bitcoin in dollars: a floor that the price touches at the bottoms.
+/// `days`: the CVDD of each day (00:00 UTC). A bar takes the last one known by its end;
+/// nothing before the first day, nor when the last is over ten days old.
+pub fn cvdd(bars: &[Bar], days: &[(i64, f64)], iv: i64) -> Ind {
+    let vals = bars.iter().map(|b| {
+        let end = b.time + iv - 1;
+        match days[..days.partition_point(|d| d.0 <= end)].last() {
+            Some(d) if end - d.0 < 10 * 86_400_000 => d.1,
+            _ => f64::NAN,
+        }
+    }).collect();
+    Ind {
+        name: CVDD.into(), overlay: true,
+        lines: vec![Line { name: CVDD.into(), colour: [255, 255, 255], vals, hist: false }],
+        levels: vec![], fixed: None, fill: None,
+    }
+}
+pub const CVDD: &str = "CVDD";
+/// Without data: only its name in the legend, with the reason
+pub fn empty(why: &str) -> Ind {
+    Ind { name: format!("{CVDD}: {why}"), overlay: true, lines: vec![Line { name: CVDD.into(), colour: [255, 255, 255], vals: vec![], hist: false }], levels: vec![], fixed: None, fill: None }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,6 +194,20 @@ mod tests {
         assert!(a > 80.0 && p > m && m < 5.0, "{a} {p} {m}");
         assert!(up.lines[0].vals[26].is_nan() && !up.lines[0].vals[27].is_nan());
         assert!(!up.lines[1].vals[14].is_nan() && up.lines[1].vals[13].is_nan());
+    }
+
+    #[test]
+    fn cvdd_by_day() {
+        const D: i64 = 86_400_000;
+        let at = |t: i64, close: f64| Bar { time: t, open: close, high: close, low: close, close, vol: 1.0 };
+        let days = [(10 * D, 100.0), (11 * D, 200.0)];
+        // daily: before the first day nothing, each day its own, then the last one for ten days
+        let v = cvdd(&[at(9 * D, 400.0), at(10 * D, 400.0), at(11 * D, 400.0), at(12 * D, 600.0), at(30 * D, 600.0)], &days, D).lines.remove(0).vals;
+        assert!(v[0].is_nan() && v[4].is_nan());
+        assert_eq!(v[1..4], [100.0, 200.0, 200.0]);
+        // hourly bars: the day they are in; weekly: the last day inside
+        assert_eq!(cvdd(&[at(11 * D - 3_600_000, 400.0), at(11 * D, 400.0)], &days, 3_600_000).lines[0].vals, [100.0, 200.0]);
+        assert_eq!(cvdd(&[at(7 * D, 400.0)], &days, 7 * D).lines[0].vals, [200.0]);
     }
 
     #[test]

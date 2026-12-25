@@ -14,7 +14,7 @@ use crate::calc::{self, Bar, Heat};
 use crate::draw::{self, Drawing};
 use crate::foot::{self, Foot};
 use crate::ind::{self, Ind};
-use crate::{fmt, net, script};
+use crate::{fmt, net, onchain, script};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -97,6 +97,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "zoomPrice"]
         fn zoom_price(self: Pin<&mut Chart>, factor: f64);
+        /// logarithmic prices, in bars of a day or more
+        #[qinvokable]
+        #[cxx_name = "setLog"]
+        fn set_log(self: Pin<&mut Chart>, on: bool);
         #[qinvokable]
         #[cxx_name = "autoPrice"]
         fn auto_price(self: Pin<&mut Chart>);
@@ -153,6 +157,7 @@ pub mod qobject {
 
 const TIME_H: f64 = 26.0; // the time axis
 const MAX_BARS: usize = 20_000;
+const BARS_KEEP: f64 = 0.4;
 
 pub struct ChartRust {
     loading: bool,
@@ -217,6 +222,13 @@ pub struct ChartRust {
     foot_mode: String,
     foot: Option<foot::Shared>,
     foot_stop: net::Stop,
+
+    /// Bitcoin's CVDD by day, and why there is none ("": there is)
+    chain: onchain::Data,
+    cvdd_note: String,
+    cvdd_stop: net::Stop,
+    /// logarithmic prices, asked for (see `log_on`)
+    log: bool,
 }
 
 /// What a finger holds: a point being placed (`second`: it is the second tap of a tool),
@@ -247,6 +259,7 @@ impl Default for ChartRust {
             vol_on: true, rsi_on: false, liq_on: false, liq_stop: Default::default(), liq_note: String::new(), oi: HashMap::new(),
             heat: None, heat_busy: false, heat_dirty: false, heat_at: 0, mesh: vec![], text: vec![],
             srv: Default::default(), srv_stop: Default::default(), foot_mode: String::new(), foot: None, foot_stop: Default::default(),
+            chain: Default::default(), cvdd_note: String::new(), cvdd_stop: Default::default(), log: false,
         }
     }
 }
@@ -256,6 +269,7 @@ impl Drop for ChartRust {
         self.liq_stop.store(true, Ordering::Relaxed);
         self.srv_stop.store(true, Ordering::Relaxed);
         self.foot_stop.store(true, Ordering::Relaxed);
+        self.cvdd_stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -320,15 +334,16 @@ impl ChartRust {
     }
     fn to_screen(&self, p: (i64, f64)) -> (f64, f64) {
         let (plot, ph) = self.geom;
-        (plot - (self.right - self.t2i(p.0) - 0.5) * self.bw, (self.hi - p.1) / (self.hi - self.lo) * ph)
+        (plot - (self.right - self.t2i(p.0) - 0.5) * self.bw, self.scale().at(p.1) * ph)
     }
     /// A place on the screen as (time, price): on the centre of a bar, and the price at its open, high, low or close if one is close
     fn from_screen(&self, (x, y): (f64, f64), magnet: bool) -> (i64, f64) {
         let (plot, ph) = self.geom;
         let i = (self.right - (plot - x) / self.bw - 0.5).round();
-        let mut price = self.hi - y / ph * (self.hi - self.lo);
+        let sc = self.scale();
+        let mut price = sc.price(y / ph);
         if let Some(b) = self.bars.get(i.max(0.0) as usize).filter(|_| magnet && i >= 0.0) {
-            let near = [b.open, b.high, b.low, b.close].into_iter().map(|v| (((self.hi - v) / (self.hi - self.lo) * ph - y).abs(), v)).min_by(|a, b| a.0.total_cmp(&b.0));
+            let near = [b.open, b.high, b.low, b.close].into_iter().map(|v| ((sc.at(v) * ph - y).abs(), v)).min_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((d, v)) = near { if d < 14.0 { price = v; } }
         }
         (self.i2t(i), price)
@@ -344,9 +359,36 @@ impl ChartRust {
                     Err(e) => { errs.push(e); None }
                 }
             }
+            None if s == "cvdd" => Some(match (btc_usd(&self.symbol), self.chain.cvdd.is_empty()) {
+                (false, _) => ind::empty("solo en BTC contra el dólar"),
+                (_, true) => ind::empty(&self.cvdd_note),
+                _ => ind::cvdd(&self.bars, &self.chain.cvdd, self.iv),
+            }),
             None => ind::build(s, &self.bars),
         }).collect();
         self.errs = errs;
+    }
+    /// With CVDD on the chart, and once the exchange has no more: the prices of Bitcoin from
+    /// before, so that its older bottoms are seen too. True if it has added any.
+    fn prehistory(&mut self) -> bool {
+        if !self.whole || self.bars.is_empty() || !btc_usd(&self.symbol) || !self.specs.iter().any(|s| s == "cvdd") { return false; }
+        let mut b = onchain::before(&self.chain.old, self.bars[0].time, self.iv);
+        if b.is_empty() { return false; }
+        self.right += b.len() as f64;
+        b.append(&mut self.bars);
+        self.bars = b;
+        self.rsi = calc::rsi_mod(&self.bars, 20, 2.0);
+        self.calc_inds();
+        true
+    }
+    /// Logarithmic prices: only in bars of a day or more. In shorter ones it would change
+    /// nothing to the eye, and the heat map and the footprint need even steps.
+    fn log_on(&self) -> bool { self.log && self.iv >= 86_400_000 && self.foot_mode.is_empty() }
+    fn scale(&self) -> Scale { Scale { log: self.log_on(), lo: self.lo, hi: self.hi } }
+    /// The lowest and highest CVDD on screen, if it is on the chart
+    fn cvdd_seen(&self, first: usize, last: usize) -> Option<(f64, f64)> {
+        let v = &self.inds.iter().find(|i| i.name == ind::CVDD)?.lines[0].vals;
+        v.get(first..last.min(v.len()))?.iter().copied().filter(|v| v.is_finite()).fold(None, |a: Option<(f64, f64)>, v| Some(a.map_or((v, v), |(l, h)| (l.min(v), h.max(v)))))
     }
     /// bars of free room after the last one
     fn ahead(&self) -> f64 { (32.0 / self.bw).clamp(0.3, 4.0) }
@@ -472,7 +514,47 @@ impl qobject::Chart {
         self.as_mut().rust_mut().foot = None;
         self.as_mut().start_liq();
         self.as_mut().start_foot();
+        self.as_mut().start_cvdd();
         self.start_srv();
+    }
+
+    /// Bitcoin's CVDD: what is on disk at once, and the days that are missing
+    fn start_cvdd(mut self: Pin<&mut Self>) {
+        let stop = {
+            let mut r = self.as_mut().rust_mut();
+            r.cvdd_stop.store(true, Ordering::Relaxed);
+            if !r.specs.iter().any(|s| s == "cvdd") || !btc_usd(&r.symbol) { return; }
+            r.cvdd_stop = Default::default();
+            if r.chain.cvdd.is_empty() { r.cvdd_note = "cargando…".into(); }
+            r.cvdd_stop.clone()
+        };
+        let qt = self.qt_thread();
+        let send = move |data: onchain::Data, note: &str| {
+            let note = note.to_string();
+            let _ = qt.queue(move |mut c| {
+                {
+                    let mut r = c.as_mut().rust_mut();
+                    r.cvdd_note = note;
+                    if !data.cvdd.is_empty() { r.chain = data; }
+                    if !r.prehistory() { r.calc_inds(); }
+                }
+                c.polish();
+            });
+        };
+        std::thread::spawn(move || while !stop.load(Ordering::Relaxed) {
+            let old = onchain::kept().0;
+            if !old.cvdd.is_empty() { send(old, ""); }
+            let mut pause = std::time::Duration::from_secs(3600);
+            match onchain::news() {
+                Ok(d) => send(d, ""),
+                Err(e) => {
+                    eprintln!("hyperv: CVDD: {e}");
+                    send(Default::default(), "sin datos ahora, lo intento más tarde");
+                    pause = onchain::RETRY;
+                }
+            }
+            net::wait(&stop, pause.as_millis() as u64);
+        });
     }
 
     fn start_foot(mut self: Pin<&mut Self>) {
@@ -657,6 +739,7 @@ impl qobject::Chart {
             r.specs = list;
             r.calc_inds();
         }
+        self.as_mut().start_cvdd();
         self.polish();
     }
     fn footprint(mut self: Pin<&mut Self>, mode: &QString) {
@@ -841,6 +924,7 @@ impl qobject::Chart {
         r.liq_stop.store(true, Ordering::Relaxed);
         r.srv_stop.store(true, Ordering::Relaxed);
         r.foot_stop.store(true, Ordering::Relaxed);
+        r.cvdd_stop.store(true, Ordering::Relaxed);
     }
     fn resume(self: Pin<&mut Self>) {
         if self.rust().stop.load(Ordering::Relaxed) && !self.rust().symbol.is_empty() {
@@ -880,9 +964,8 @@ impl qobject::Chart {
         r.clamp(plot);
         let moved = r.right != was;
         if manual {
-            let d = dy / h * (r.hi - r.lo);
-            r.lo += d;
-            r.hi += d;
+            let sc = r.scale();
+            (r.lo, r.hi) = (sc.price(1.0 - dy / h), sc.price(-dy / h));
         }
         drop(r);
         self.as_mut().older();
@@ -892,7 +975,7 @@ impl qobject::Chart {
     fn zoom(mut self: Pin<&mut Self>, factor: f64, x: f64) {
         let plot = self.plot();
         let mut r = self.as_mut().rust_mut();
-        let bw = (r.bw * factor).clamp(0.6, 150.0);
+        let bw = (r.bw * factor).clamp(0.4, 150.0);
         // the bar under the fingers stays under them
         let at = r.right - (plot - x) / r.bw;
         r.bw = bw;
@@ -905,13 +988,20 @@ impl qobject::Chart {
     fn zoom_price(mut self: Pin<&mut Self>, factor: f64) {
         self.as_mut().set_manual(true);
         let mut r = self.as_mut().rust_mut();
-        let (mid, half) = ((r.lo + r.hi) / 2.0, (r.hi - r.lo) / 2.0 / factor.clamp(0.2, 5.0));
-        if half > mid.abs() * 1e-6 && half < mid.abs() * 20.0 {
-            r.lo = mid - half;
-            r.hi = mid + half;
+        let k = 0.5 / factor.clamp(0.2, 5.0);
+        let sc = r.scale();
+        let (lo, hi) = (sc.price(0.5 + k), sc.price(0.5 - k));
+        let (mid, half) = ((lo + hi) / 2.0, (hi - lo) / 2.0);
+        if half > mid.abs() * 1e-6 && if sc.log { lo > 1e-9 && hi < 1e12 } else { half < mid.abs() * 20.0 } {
+            (r.lo, r.hi) = (lo, hi);
         }
         drop(r);
         self.polish();
+    }
+    fn set_log(mut self: Pin<&mut Self>, on: bool) {
+        if self.rust().log == on { return; }
+        self.as_mut().rust_mut().log = on;
+        self.auto_price();
     }
     fn auto_price(mut self: Pin<&mut Self>) {
         self.as_mut().set_manual(false);
@@ -975,7 +1065,10 @@ impl qobject::Chart {
                     b.append(&mut r.bars);
                     r.bars = b;
                     r.right += k as f64;
-                    r.rsi = calc::rsi_mod(&r.bars, 20, 2.0);
+                    if !r.prehistory() {
+                        r.rsi = calc::rsi_mod(&r.bars, 20, 2.0);
+                        r.calc_inds();
+                    }
                     r.fold();
                 }
                 drop(r);
@@ -1006,6 +1099,24 @@ impl qobject::Chart {
         let [x, y, rw, rh, sx, sy, sw, sh] = rect;
         self.as_mut().set_heat_rect(x, y, rw, rh, sx, sy, sw, sh);
         self.set_scene(QString::from(&scene));
+    }
+}
+
+/// The CVDD is Bitcoin's, in dollars
+fn btc_usd(symbol: &str) -> bool {
+    let (base, quote) = net::split_pair(symbol);
+    base == "BTC" && quote.contains("USD")
+}
+
+/// The prices of the pane, from `hi` (0, at the top) to `lo` (1)
+#[derive(Clone, Copy)]
+struct Scale { log: bool, lo: f64, hi: f64 }
+impl Scale {
+    fn at(&self, p: f64) -> f64 {
+        if self.log { (self.hi / p.max(1e-9)).ln() / (self.hi / self.lo.max(1e-9)).ln() } else { (self.hi - p) / (self.hi - self.lo) }
+    }
+    fn price(&self, k: f64) -> f64 {
+        if self.log { self.hi * (self.lo.max(1e-9) / self.hi).powf(k) } else { self.hi - k * (self.hi - self.lo) }
     }
 }
 
@@ -1122,8 +1233,9 @@ fn clip(p: (f64, f64), q: (f64, f64), r: (f64, f64, f64, f64)) -> Option<((f64, 
 fn trace(pen: &mut Pen, vals: &[f64], range: (usize, usize), x: &impl Fn(f64) -> f64, y: &impl Fn(f64) -> f64, rect: (f64, f64, f64, f64), width: f64, col: [u8; 3]) {
     for i in range.0.max(1)..range.1.min(vals.len()) {
         let (v, w) = (vals[i - 1], vals[i]);
+        let (v, w) = (y(v), y(w));
         if !v.is_finite() || !w.is_finite() { continue; }
-        if let Some((p, q)) = clip((x(i as f64 - 1.0), y(v)), (x(i as f64), y(w)), rect) { pen.line(p, q, width, a(col, 255)); }
+        if let Some((p, q)) = clip((x(i as f64 - 1.0), v), (x(i as f64), w), rect) { pen.line(p, q, width, a(col, 255)); }
     }
 }
 
@@ -1149,16 +1261,24 @@ impl ChartRust {
         let seen = &self.bars[first..last.max(first + 1)];
 
         if !manual {
-            let hi = seen.iter().map(|b| b.high).fold(f64::MIN, f64::max);
-            let lo = seen.iter().map(|b| b.low).fold(f64::MAX, f64::min);
-            let span = (hi - lo).max(hi.abs() * 1e-5);
-            self.lo = lo - span * if self.vol_on { 0.22 } else { 0.08 };
-            self.hi = hi + span * 0.10;
+            let mut hi = seen.iter().map(|b| b.high).fold(f64::MIN, f64::max);
+            let mut lo = seen.iter().map(|b| b.low).fold(f64::MAX, f64::min);
+            // the scale takes in the CVDD while the bars keep `BARS_KEEP` of the height;
+            // with less, it stays out and the legend says so
+            let log = self.log_on();
+            let size = |lo: f64, hi: f64| if log { (hi / lo.max(1e-9)).ln() } else { hi - lo };
+            if let Some((l, h)) = self.cvdd_seen(first, last) {
+                let (l, h) = (lo.min(l), hi.max(h));
+                if size(lo, hi) >= size(l, h) * BARS_KEEP { (lo, hi) = (l, h); }
+            }
+            let hi = hi.max(lo + hi.abs() * 1e-5);
+            let sc = Scale { log, lo, hi };
+            (self.lo, self.hi) = (sc.price(1.0 + if self.vol_on { 0.22 } else { 0.08 }), sc.price(-0.10));
         }
-        let (lo, hi, ph) = (self.lo, self.hi, s.ph);
+        let (lo, hi, ph, sc) = (self.lo, self.hi, s.ph, self.scale());
         self.geom = (plot, ph);
-        let y = |p: f64| (hi - p) / (hi - lo) * ph;
-        let price_at = |py: f64| hi - py / ph * (hi - lo);
+        let y = |p: f64| sc.at(p) * ph;
+        let price_at = |py: f64| sc.price(py / ph);
 
         // the heat map, clipped to the price pane
         if let Some(h) = &self.heat {
@@ -1186,22 +1306,27 @@ impl ChartRust {
         }
 
         // axes
-        let step = nice((hi - lo) / ph * 62.0);
-        let dec = (-step.log10().floor()).max(0.0) as usize + usize::from(step < 10.0 && (step / 10f64.powf(step.log10().floor()) - 2.5).abs() < 1e-6);
+        // the step that leaves 62 px at a price: the same all the way, or growing with the logarithm
+        let step_at = |p: f64| nice(if sc.log { p * ((hi / lo).ln() / ph * 62.0).exp_m1() } else { (hi - lo) / ph * 62.0 });
+        let dec_of = |step: f64| (-step.log10().floor()).max(0.0) as usize + usize::from(step < 10.0 && (step / 10f64.powf(step.log10().floor()) - 2.5).abs() < 1e-6);
         let mut prices = vec![];
-        let mut p = (lo / step).ceil() * step;
+        let (mut step, mut p) = (step_at(lo), 0.0);
+        p += (lo / step).ceil() * step;
         while p < hi {
             let py = y(p);
             pen.hline(0.0, plot, py, GRID);
             if py > 8.0 && py < ph - 8.0 {
-                prices.push(json!([py, fmt::number(p, dec)]));
+                prices.push(json!([py, fmt::number(p, dec_of(step))]));
             }
-            p += step;
+            step = step_at(p);
+            p = ((p / step + 1e-9).floor() + 1.0) * step;
         }
-        const STEPS: [i64; 17] = [1, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 7200, 20160, 43200, 129600, 525600];
+        const STEPS: [i64; 16] = [1, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 7200, 20160, 43200, 129600];
         let gap = STEPS.iter().map(|m| m * 60_000).find(|m| *m as f64 / self.iv as f64 * bw >= 84.0).unwrap_or(525_600 * 60_000);
         let zone = fmt::local(self.bars[n - 1].time).offset().local_minus_utc() as i64 * 1000;
-        let slot = |t: i64| (t + zone).div_euclid(gap);
+        // further out than that: the years, every one, two, five... with room for their four digits
+        let years = (gap > 129_600 * 60_000).then(|| [1i64, 2, 5, 10].into_iter().find(|k| (k * 525_600 * 60_000) as f64 / self.iv as f64 * bw >= 46.0).unwrap_or(20));
+        let slot = |t: i64| years.map_or_else(|| (t + zone).div_euclid(gap), |k| fmt::year(t).div_euclid(k));
         let mut times = vec![];
         for i in first..last {
             if i > 0 && slot(self.bars[i].time) != slot(self.bars[i - 1].time) {
@@ -1209,7 +1334,7 @@ impl ChartRust {
                 if px > 0.0 && px < plot {
                     pen.vline(px, 0.0, s.r1, GRID);
                     if px > 22.0 && px < plot - 10.0 {
-                        times.push(json!([px, fmt::axis_time(self.bars[i].time, self.iv.max(if gap >= 86_400_000 { 86_400_000 } else { 0 }))]));
+                        times.push(json!([px, if years.is_some() { fmt::year(self.bars[i].time).to_string() } else { fmt::axis_time(self.bars[i].time, self.iv.max(if gap >= 86_400_000 { 86_400_000 } else { 0 })) }]));
                     }
                 }
             }
@@ -1261,6 +1386,8 @@ impl ChartRust {
                     for (px, py) in [(x0, ya0), (x1, ya1), (x0, yb0), (x1, ya1), (x1, yb1), (x0, yb0)] { pen.at(px, py, col); }
                 }
             }
+            // a logarithm has no zero nor less (the lower band, at times): the line stops there
+            let y = |p: f64| if sc.log && p <= 0.0 { f64::NAN } else { y(p) };
             for l in &ind.lines { trace(pen, &l.vals, range, &x, &y, (0.0, 0.0, plot, ph), 1.4, l.colour); }
         }
 
@@ -1389,6 +1516,7 @@ impl ChartRust {
         // crosshair: on the bar, the price free
         let mut shown = n - 1;
         let mut cross = json!(null);
+        let dec = dec_of(step_at(self.cross.map_or(now.close, |c| price_at(c.1.clamp(0.0, ph)))));
         let mut liq = None;
         if let Some((cx, cy)) = self.cross {
             shown = ((right - (plot - cx.clamp(0.0, plot)) / bw).floor().max(0.0) as usize).min(n - 1);
@@ -1440,7 +1568,9 @@ impl ChartRust {
         }).collect();
         let over: Vec<_> = self.inds.iter().filter(|i| i.overlay).map(|i| {
             let v: Vec<String> = i.lines.iter().filter_map(|l| l.vals.get(shown).copied().filter(|v| v.is_finite()).map(|v| fmt::price(v))).collect();
-            json!([format!("{}  {}", i.name, v.join("  ")), hex(i.lines[0].colour)])
+            let c = i.lines[0].vals.get(shown).copied().filter(|v| i.name == ind::CVDD && v.is_finite());
+            let out = c.map_or("", |v| if v < lo { "  ↓ más abajo" } else if v > hi { "  ↑ más arriba" } else { "" });
+            json!([format!("{}  {}{}", i.name, v.join("  "), out), hex(i.lines[0].colour)])
         }).collect();
         let scene = json!({
             "errs": self.errs, "over": over, "dtexts": dtexts, "dlabels": dlabels, "prices": prices, "times": times, "ph": ph, "panes": panes, "foot": foot_text, "timeTop": s.h - TIME_H,
@@ -1539,6 +1669,35 @@ mod tests {
         assert!(c.bars.windows(2).all(|w| w[0].time < w[1].time));
         c.merge((40..50).map(b).collect()); // after a hole it starts again
         assert_eq!(c.bars.len(), 10);
+    }
+    #[test]
+    fn scales() {
+        for log in [false, true] {
+            let s = Scale { log, lo: 10.0, hi: 1000.0 };
+            assert!(s.at(1000.0).abs() < 1e-12 && (s.at(10.0) - 1.0).abs() < 1e-12);
+            for p in [12.0, 100.0, 750.0, 2000.0] { assert!((s.price(s.at(p)) - p).abs() < 1e-6, "{p}"); }
+            assert!(s.at(-5.0).is_finite());
+        }
+        assert!((Scale { log: true, lo: 10.0, hi: 1000.0 }.at(100.0) - 0.5).abs() < 1e-12);
+    }
+    #[test]
+    fn older_bitcoin() {
+        const D: i64 = 86_400_000;
+        let mut c = ChartRust::default();
+        (c.symbol, c.iv, c.specs) = ("BINANCE:BTCUSDT".into(), D, vec!["cvdd".into()]);
+        c.chain.old = (0..30).map(|i| (i * D, [1.0; 4])).collect();
+        c.merge((20..40).map(|i| Bar { time: i * D, open: 1., high: 2., low: 0.5, close: 1.5, vol: 1. }).collect());
+        assert!(!c.prehistory()); // the exchange may have more
+        c.whole = true;
+        let at = c.right;
+        assert!(c.prehistory() && !c.prehistory());
+        assert_eq!((c.bars.len(), c.right), (40, at + 20.0));
+        assert!(c.bars.windows(2).all(|w| w[1].time - w[0].time == D));
+    }
+    #[test]
+    fn cvdd_only_for_bitcoin() {
+        for s in ["BINANCE:BTCUSDT", "BINANCE:BTCUSDT.P", "HYPERLIQUID:BTC", "BINANCE:BTCUSDC"] { assert!(btc_usd(s), "{s}"); }
+        for s in ["BINANCE:ETHUSDT", "BINANCE:ETHBTC", "BINANCE:BTCEUR", "HYPERLIQUID:HYPE"] { assert!(!btc_usd(s), "{s}"); }
     }
     #[test]
     fn steps() {

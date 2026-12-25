@@ -14,12 +14,12 @@ Window {
     property string tf: Hub.setting("tf") || "1h"
     property var shown: ({ volume: Hub.setting("volume") !== "0", rsi: Hub.setting("rsi") !== "0", liq: Hub.setting("liq") === "1",
         oi: Hub.setting("oi") === "1", delta: Hub.setting("delta") === "1", foot: Hub.setting("foot") === "1",
-        rsi14: Hub.setting("rsi14") === "1", bb: Hub.setting("bb") === "1", adx: Hub.setting("adx") === "1" })
+        rsi14: Hub.setting("rsi14") === "1", bb: Hub.setting("bb") === "1", adx: Hub.setting("adx") === "1", cvdd: Hub.setting("cvdd") === "1" })
     // the indicators with parameters: key of `shown` → what Chart.indicators reads
     // the user's indicators (Rhai): [{id, name, code, params, on}]
     property var scripts: JSON.parse(Hub.setting("scripts") || "[]")
     function saveScripts(list) { scripts = list; Hub.setSetting("scripts", JSON.stringify(list)); applyShown() }
-    readonly property var specs: ({ rsi14: "rsi:14", bb: "bb:20:2", adx: "adx:14" })
+    readonly property var specs: ({ rsi14: "rsi:14", bb: "bb:20:2", adx: "adx:14", cvdd: "cvdd" })
     property string footMode: Hub.setting("footMode") || "bidask"
     readonly property var prices: JSON.parse(Hub.prices)
     readonly property var saved: JSON.parse(Hub.list)
@@ -54,6 +54,11 @@ Window {
     // the pair shown in the phone's island (Crypto.qml reads it from the settings)
     property string island: Hub.setting("island")
     function pinIsland() { island = island === symbol ? "" : symbol; Hub.setSetting("island", island) }
+    // logarithmic prices (bars of a day or more): as chosen, or with CVDD while nothing is
+    property string logSet: Hub.setting("log")
+    readonly property bool log: logSet !== "" ? logSet === "1" : shown.cvdd === true
+    onLogChanged: chartPage.chart.setLog(log)
+    function toggleLog() { logSet = log ? "0" : "1"; Hub.setSetting("log", logSet) }
     function alertsChanged() { chartPage.chart.marks(JSON.parse(Hub.alert("list", "")).filter(a => a.waiting && a.symbol === symbol).map(a => a.raw).join(",")) }
     function toast(t) { note.text = t; noteOut.restart() }
 
@@ -82,6 +87,7 @@ Window {
             else if (a.startsWith("--account=")) account = a.slice(10)
             else if (a.startsWith("--search=")) { view = "list"; searchLater.text = a.slice(9); searchLater.start() }
             else if (a === "--sheet") chartPage.sheetOpen = true
+            else if (a.startsWith("--menu=")) chartPage.menu = a.slice(7)
             else if (a.startsWith("--scripts=")) scriptsLater.idx = +a.slice(10)
             else if (a.startsWith("--size=")) { win.width = +a.slice(7).split("x")[0]; win.height = +a.split("x")[1] }
             else if (a.startsWith("--every=")) shots.interval = +a.slice(8)
@@ -90,7 +96,7 @@ Window {
             else if (a === "--cross") crossLater.start()
             else if (a === "--bench") bench.start()
         }
-        Market.act("server", Hub.setting("server")); applyShown(); market()
+        Market.act("server", Hub.setting("server")); chartPage.chart.setLog(log); applyShown(); market()
         Market.act("select", coin); if (account) Market.act("follow", account)
         Market.act("show", view); Market.act("start", "")
         if (shots.dir) shots.start()
@@ -154,6 +160,7 @@ Window {
             if (nav.more) nav.more = false
             else if (chartPage.scriptsOpen) chartPage.scriptsBack()
             else if (chartPage.sheetOpen) chartPage.sheetOpen = false
+            else if (win.view === "chart" && chartPage.menu !== "") chartPage.menu = ""
             else if (win.view === "wallet" && win.before.length) win.followBack()
             else if (win.onList && listPage.searching) listPage.clear()
             else if (win.view !== "chart") win.showChart()

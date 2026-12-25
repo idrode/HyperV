@@ -15,6 +15,7 @@ mod ind;
 mod market;
 mod funds;
 mod net;
+mod onchain;
 mod script;
 mod sign;
 mod single;

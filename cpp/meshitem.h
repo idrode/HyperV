@@ -2,6 +2,7 @@
 // computed. A picture (the liquidation heat map), over it coloured triangles
 // (grid, candles, lines) and over them the footprint's numbers. No logic here.
 #pragma once
+#include <algorithm>
 #include <QtGui/QFont>
 #include <QtGui/QImage>
 #include <QtGui/QPainter>
@@ -17,7 +18,7 @@
 #include "rust/cxx.h"
 
 struct ChartRoot : public QSGNode {
-    QSGGeometryNode *mesh = nullptr;
+    std::vector<QSGGeometryNode *> mesh;   // the triangles, in pieces (see PIECE)
     QSGSimpleTextureNode *heat = nullptr;
     QSGGeometryNode *text = nullptr;
     QSGTexture *glyphs = nullptr;
@@ -27,6 +28,9 @@ struct ChartRoot : public QSGNode {
 // Small numbers as pieces of one picture: a row a colour (white, up, down),
 // a column a character of CHARS. GW x GH logical px each.
 inline constexpr char16_t CHARS[] = u"0123456789,KM+-\u03a3V ";
+// Qt draws at most 65535 vertices of a node and drops the rest without a word: with
+// much history on screen the panes below, drawn last, vanished. Whole triangles.
+inline constexpr int PIECE = 60000;
 inline constexpr int GN = 18, GW = 6, GH = 14;
 
 class MeshItem : public QQuickItem {
@@ -62,16 +66,6 @@ protected:
         auto *root = static_cast<ChartRoot *>(old);
         if (!root) {
             root = new ChartRoot;
-            root->mesh = new QSGGeometryNode;
-            auto *g = new QSGGeometry(QSGGeometry::defaultAttributes_ColoredPoint2D(), 0);
-            g->setDrawingMode(QSGGeometry::DrawTriangles);
-            g->setVertexDataPattern(QSGGeometry::StreamPattern);
-            root->mesh->setGeometry(g);
-            auto *m = new QSGVertexColorMaterial;
-            m->setFlag(QSGMaterial::Blending, true);
-            root->mesh->setMaterial(m);
-            root->mesh->setFlags(QSGNode::OwnsGeometry | QSGNode::OwnsMaterial);
-            root->appendChildNode(root->mesh);
             m_imgNew = true;
         }
         const bool want = !m_img.isNull() && m_dst.width() > 0 && m_dst.height() > 0;
@@ -90,11 +84,31 @@ protected:
             m_imgNew = false;
         }
         static_assert(sizeof(QSGGeometry::ColoredPoint2D) == 12);
-        auto *g = root->mesh->geometry();
-        const int n = int(m_v.size() / 12);
-        if (g->vertexCount() != n) g->allocate(n);
-        if (n) std::memcpy(g->vertexData(), m_v.data(), size_t(n) * 12);
-        root->mesh->markDirty(QSGNode::DirtyGeometry);
+        const int all = int(m_v.size() / 12);
+        for (size_t i = 0; i < root->mesh.size() || int(i) * PIECE < all; i++) {
+            if (i == root->mesh.size()) {
+                auto *node = new QSGGeometryNode;
+                auto *g = new QSGGeometry(QSGGeometry::defaultAttributes_ColoredPoint2D(), 0);
+                g->setDrawingMode(QSGGeometry::DrawTriangles);
+                g->setVertexDataPattern(QSGGeometry::StreamPattern);
+                node->setGeometry(g);
+                auto *m = new QSGVertexColorMaterial;
+                m->setFlag(QSGMaterial::Blending, true);
+                node->setMaterial(m);
+                node->setFlags(QSGNode::OwnsGeometry | QSGNode::OwnsMaterial);
+                // over the pieces before it, under the numbers
+                if (i) root->insertChildNodeAfter(node, root->mesh.back());
+                else if (root->heat) root->insertChildNodeAfter(node, root->heat);
+                else root->prependChildNode(node);
+                root->mesh.push_back(node);
+            }
+            auto *g = root->mesh[i]->geometry();
+            const int from = int(i) * PIECE, n = std::clamp(all - from, 0, PIECE);
+            if (g->vertexCount() != n) g->allocate(n);
+            else if (!n) continue;
+            if (n) std::memcpy(g->vertexData(), m_v.data() + size_t(from) * 12, size_t(n) * 12);
+            root->mesh[i]->markDirty(QSGNode::DirtyGeometry);
+        }
         if (!root->text && !m_t.empty()) {
             root->glyphs = window()->createTextureFromImage(glyphs(), QQuickWindow::TextureHasAlphaChannel);
             root->text = new QSGGeometryNode;

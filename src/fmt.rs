@@ -33,6 +33,7 @@ const MONTHS: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ag
 pub fn local(ms: i64) -> DateTime<Local> {
     Local.timestamp_millis_opt(ms).single().unwrap_or_else(Local::now)
 }
+pub fn year(ms: i64) -> i64 { local(ms).year() as i64 }
 /// For the time axis: the hour, or the day where one begins, or the year
 pub fn axis_time(ms: i64, iv: i64) -> String {
     let t = local(ms);

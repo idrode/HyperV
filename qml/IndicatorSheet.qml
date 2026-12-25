@@ -48,7 +48,7 @@ Item {
             Seg { width: col.each; visible: sheet.win.shown.foot === true; value: sheet.win.footMode; options: [["bidask", "Venta × compra"], ["delta", "Delta"], ["volume", "Volumen"]]; onChosen: m => sheet.win.setFootMode(m) }
             Repeater {
                 model: [["island", "Precio en la isla", "Este par, siempre a la vista arriba"], ["volume", "Volumen", "Barras bajo el precio"], ["rsi", "RSI Modificado", "%B reescalado, en su propio panel"], ["rsi14", "RSI (14)", "Índice de fuerza relativa, 30 y 70"],
-                    ["bb", "Bandas de Bollinger", "Media de 20 y 2 desviaciones, sobre el precio"], ["adx", "ADX y DMI (14)", "Fuerza de la tendencia, +DI y −DI"], ["liq", "Liquidaciones (ΔOI)", "Mapa de calor estimado, velas de 5m a 4h"],
+                    ["bb", "Bandas de Bollinger", "Media de 20 y 2 desviaciones, sobre el precio"], ["adx", "ADX y DMI (14)", "Fuerza de la tendencia, +DI y −DI"], ["cvdd", "CVDD (on-chain)", "Solo BTC: suelo de los ciclos · datos de Bitview"], ["liq", "Liquidaciones (ΔOI)", "Mapa de calor estimado, velas de 5m a 4h"],
                     ["foot", "Footprint", "Compras y ventas a cada precio"], ["oi", "Open interest", "De tu servidor, solo Hyperliquid"], ["delta", "Delta agresivo", "Compras menos ventas en dólares, de tu servidor"]]
                 delegate: Rectangle {
                     id: row
