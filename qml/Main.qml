@@ -142,7 +142,7 @@ Window {
     NavBar {
         id: nav
         win: win; upright: win.upright
-        width: upright ? win.width : 72; height: upright ? 60 : win.height
+        width: upright ? win.width : 72 + Theme.edge + 6; height: upright ? 62 + Theme.edge + 6 : win.height
         y: win.height - height
     }
     Rectangle {

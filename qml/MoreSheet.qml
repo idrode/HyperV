@@ -8,12 +8,12 @@ Item {
     property real k: nav.more ? 1 : 0
     Behavior on k { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
     visible: k > 0
-    Rectangle { anchors.fill: parent; color: "#000000"; opacity: 0.55 * sheet.k }
+    Rectangle { x: sheet.nav.upright ? 0 : -sheet.nav.width; width: parent.width - x; height: parent.height + (sheet.nav.upright ? sheet.nav.height : 0); color: "#000000"; opacity: 0.55 * sheet.k }
     MouseArea { anchors.fill: parent; onClicked: sheet.nav.more = false }
     Rectangle {
-        width: Math.min(parent.width, 560); height: tiles.height + 60; radius: 28; color: Theme.card
+        width: Math.min(parent.width - 2 * Theme.edge, 560); height: tiles.height + 32; radius: 28; opacity: sheet.k; color: Theme.card
         anchors.horizontalCenter: parent.horizontalCenter
-        y: parent.height - (height - 28) * sheet.k
+        y: parent.height - height - 2 + 60 * (1 - sheet.k)
         MouseArea { anchors.fill: parent }
         Grid {
             id: tiles

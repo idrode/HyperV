@@ -13,6 +13,7 @@ QtObject {
     readonly property color accent:  "#00ffff"
     readonly property color up:      "#00ffb7"
     readonly property color down:    "#ff6b6b"
+    readonly property int edge: 16       // from the pills at the top and the bottom to the edge
     readonly property string font:   "CaskaydiaCove NF"
     readonly property string icons:  "Material Symbols Rounded"
     readonly property var coins: ({ BTC: "#f7931a", ETH: "#627eea", SOL: "#9945ff", BNB: "#c99400", XRP: "#4b5a66", DOGE: "#a68b22", HYPE: "#259c8d", ADA: "#0033ad", AVAX: "#e84142", LINK: "#2a5ada", SUI: "#3b86cf", TRX: "#d8060a" })

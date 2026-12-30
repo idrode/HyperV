@@ -50,7 +50,7 @@ La dirección del servidor se pone en la vista Ranking. Sin él, la app funciona
 - `src/funds.rs`: `Funds`: cuenta, órdenes y traspasos. **Dinero real.** `sign.rs` firma, `wc.rs` es WalletConnect
   (abre el relé solo mientras empareja o pide una firma), `vault.rs` guarda secretos en `~/.local/share/hyperv-nativa` (0600).
 - `src/alerts.rs`: avisos de precio; `--alerts` los vigila (lo arranca `Crypto.qml` de la shell si hay alguno pendiente).
-- `qml/`: `Main`, `ChartPage` (gráfico y dedos), `ListPage`, `IndicatorSheet`, `MarketPage` (base de las vistas) y una página por vista.
+- `qml/`: `Main`, `ChartPage` (gráfico y dedos), `ListPage`, `IndicatorSheet`, `MarketPage` (base de las vistas) y una página por vista. `CoinReel`: la moneda de la cabecera (toque: `CoinPanel`, buscador y favoritas; arrastrar arriba o abajo: la siguiente favorita).
 
 ## Compilar, probar, instalar
 

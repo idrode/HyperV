@@ -52,7 +52,7 @@ The server address is set in the Ranking view. Without it the app still works, b
 - `src/funds.rs`: `Funds`: account, orders and transfers. **Real money.** `sign.rs` signs, `wc.rs` is WalletConnect
   (opens the relay only while pairing or requesting a signature), `vault.rs` keeps secrets in `~/.local/share/hyperv-nativa` (0600).
 - `src/alerts.rs`: price alerts; `--alerts` watches them (started by the shell's `Crypto.qml` if any is pending).
-- `qml/`: `Main`, `ChartPage` (chart and touch), `ListPage`, `IndicatorSheet`, `MarketPage` (base of the views) and one page per view.
+- `qml/`: `Main`, `ChartPage` (chart and touch), `ListPage`, `IndicatorSheet`, `MarketPage` (base of the views) and one page per view. `CoinReel`: the coin in the header (tap: `CoinPanel`, search and favourites; drag up or down: next favourite).
 
 ## Build, test, install
 

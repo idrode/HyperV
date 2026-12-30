@@ -6,6 +6,8 @@ fn main() {
     CxxQtBuilder::new_qml_module(QmlModule::new("HyperV").qml_files([
         QmlFile::from("qml/Main.qml"),
         QmlFile::from("qml/ChartPage.qml"),
+        QmlFile::from("qml/CoinReel.qml"),
+        QmlFile::from("qml/CoinPanel.qml"),
         QmlFile::from("qml/ListPage.qml"),
         QmlFile::from("qml/IndicatorSheet.qml"),
         QmlFile::from("qml/ScriptSheet.qml"),

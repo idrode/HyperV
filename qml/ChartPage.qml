@@ -13,39 +13,27 @@ Item {
     readonly property var price: win.prices[win.symbol]
     readonly property var sc: JSON.parse(chart.scene)
     readonly property bool starred: win.saved.indexOf(win.symbol) >= 0
-    readonly property real headH: wide ? 52 : 64
+    readonly property real headH: pillY + pillH + 6
 
     // ── Header: the coin and the bar size in one pill, the pencil in the next ──
     readonly property real pillH: wide ? 44 : 52
-    readonly property real pillY: wide ? 4 : 6
-    property string menu: ""             // what is unfolded: "", "tf" or "draw"
+    readonly property real pillY: wide ? 8 : Theme.edge
+    property string menu: ""             // what is unfolded: "", "coin", "tf" or "draw"
     readonly property var tools: [["trend", "Tendencia", "trending_up"], ["ray", "Rayo", "arrow_outward"], ["line", "Recta", "open_in_full"], ["hline", "Horizontal", "horizontal_rule"],
         ["vline", "Vertical", "horizontal_rule"], ["rect", "Rectángulo", "rectangle"], ["fib", "Fibonacci", "table_rows"]]
 
     Rectangle {
         id: coinPill
-        x: 8; y: page.pillY; width: name.width + tfPart.width; height: page.pillH; radius: height / 2
+        x: Theme.edge; y: page.pillY; width: name.width + tfPart.width; height: page.pillH; radius: height / 2
         color: Theme.card
-        Rectangle { visible: nameTap.pressed; width: name.width; height: parent.height; radius: parent.radius; color: Theme.highest }
+        Rectangle { visible: name.held || page.menu === "coin"; width: name.width; height: parent.height; radius: parent.radius; color: Theme.highest }
         Rectangle { visible: tfTap.pressed || page.menu === "tf"; x: tfPart.x; width: tfPart.width; height: parent.height; radius: parent.radius; color: Theme.highest }
-        Item {
-            id: name
-            width: names.x + names.width + 12; height: parent.height
-            Coin { id: logo; x: 9; anchors.verticalCenter: parent.verticalCenter; base: page.about[0] }
-            Column {
-                id: names
-                anchors { left: logo.right; leftMargin: 9; verticalCenter: parent.verticalCenter }
-                width: Math.min(148, Math.max(pair.implicitWidth, venue.implicitWidth))
-                T { id: pair; width: parent.width; elide: Text.ElideRight; text: page.about[0] + (page.about[1] ? "/" + page.about[1] : ""); font.pixelSize: 16; font.bold: true }
-                T { id: venue; width: parent.width; elide: Text.ElideRight; text: page.about[2].replace("Perpetuo", "Perp"); font.pixelSize: 11; color: Theme.fgDim }
-            }
-            MouseArea { id: nameTap; anchors.fill: parent; onClicked: { page.menu = ""; page.win.showList() } }
-        }
+        CoinReel { id: name; win: page.win; height: parent.height; onTapped: page.menu = page.menu === "coin" ? "" : "coin"; onScrolled: page.menu = "" }
         Item {
             id: tfPart
             anchors.left: name.right
             width: tfNow.implicitWidth + 50; height: parent.height
-            Rectangle { width: 1; height: parent.height * 0.46; anchors.verticalCenter: parent.verticalCenter; color: Theme.fgDim; opacity: tfTap.pressed || nameTap.pressed || page.menu === "tf" ? 0 : 0.4 }
+            Rectangle { width: 1; height: parent.height * 0.46; anchors.verticalCenter: parent.verticalCenter; color: Theme.fgDim; opacity: tfTap.pressed || name.held || page.menu === "tf" || page.menu === "coin" ? 0 : 0.4 }
             T { id: tfNow; x: 14; height: parent.height; text: page.win.tf; font.pixelSize: 16; font.bold: true; color: Theme.up }
             Sym { x: tfNow.x + tfNow.width + 2; height: parent.height; text: "expand_more"; font.pixelSize: 22; color: Theme.fgDim; rotation: page.menu === "tf" ? 180 : 0; Behavior on rotation { NumberAnimation { duration: 160 } } }
             MouseArea { id: tfTap; anchors.fill: parent; onClicked: page.menu = page.menu === "tf" ? "" : "tf" }
@@ -363,7 +351,7 @@ Item {
     }
     Unfold {
         key: "tf"
-        x: 8; width: tfs.width + 16; height: 60
+        x: Theme.edge; width: tfs.width + 16; height: 60
         Row {
             id: tfs
             x: 8; y: 8; spacing: 4
@@ -413,6 +401,13 @@ Item {
                 }
             }
         }
+    }
+
+    CoinPanel {
+        win: page.win; open: page.menu === "coin"
+        x: Theme.edge; y: page.pillY + page.pillH + 6
+        width: Math.min(420, page.width - 2 * Theme.edge); room: Math.min(560, page.height - y - 6)
+        onDone: page.menu = ""
     }
 
     IndicatorSheet { id: sheet; anchors.fill: parent; win: page.win; onEditScripts: { sheet.open = false; scripts.open = true } }
